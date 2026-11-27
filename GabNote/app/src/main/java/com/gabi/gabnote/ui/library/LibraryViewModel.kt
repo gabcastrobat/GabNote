@@ -1,0 +1,83 @@
+package com.gabi.gabnote.ui.library
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.gabi.gabnote.GabNoteApp
+import com.gabi.gabnote.data.dao.NotebookSummary
+import com.gabi.gabnote.tools.PageTemplate
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.gabi.gabnote.data.media.PdfFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class LibraryViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val repository = (app as GabNoteApp).repository
+
+    /** null mientras se lee la base por primera vez. */
+    val notebooks: StateFlow<List<NotebookSummary>?> =
+        repository.observeNotebooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Crea el cuaderno y avisa su id para abrirlo. */
+    fun create(title: String, template: PageTemplate, onCreated: (Long) -> Unit) {
+        val count = notebooks.value?.size ?: 0
+        viewModelScope.launch {
+            val id = repository.createNotebook(
+                title = title.trim().ifEmpty { "Cuaderno ${count + 1}" },
+                coverColor = CoverColors[count % CoverColors.size],
+                template = template,
+            )
+            onCreated(id)
+        }
+    }
+
+    fun rename(id: Long, title: String) {
+        val clean = title.trim()
+        if (clean.isNotEmpty()) repository.renameNotebook(id, clean)
+    }
+
+    fun delete(id: Long) = repository.deleteNotebook(getApplication(), id)
+
+    /** Se está copiando un PDF (muestra "Abriendo PDF…"). */
+    var openingPdf by mutableStateOf(false)
+        private set
+
+    /** Error al abrir un PDF, para mostrarlo en un aviso; null si no hay. */
+    var pdfError by mutableStateOf<String?>(null)
+
+    /** Copia el PDF a la app y crea su cuaderno (una hoja por página); avisa su id para abrirlo. */
+    fun openPdf(uri: Uri, onCreated: (Long) -> Unit) {
+        if (openingPdf) return
+        val count = notebooks.value?.size ?: 0
+        openingPdf = true
+        viewModelScope.launch {
+            try {
+                when (val r = withContext(Dispatchers.IO) { PdfFiles.import(getApplication(), uri) }) {
+                    is PdfFiles.Imported.Failed -> pdfError = r.message
+                    is PdfFiles.Imported.Ok -> onCreated(
+                        repository.createPdfNotebook(r.title, CoverColors[count % CoverColors.size], r.file, r.pageCount)
+                    )
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("GabNote", "No se pudo abrir el PDF", e)
+                pdfError = "No se pudo abrir el PDF."
+            } finally {
+                openingPdf = false
+            }
+        }
+    }
+}
+
+/** Colores de portada; se asignan en orden. */
+val CoverColors = listOf(
+    0xFF3F51B5.toInt(), 0xFF00897B.toInt(), 0xFFE07A5F.toInt(), 0xFF6D597A.toInt(),
+    0xFF3D5A80.toInt(), 0xFF81B29A.toInt(), 0xFFB56576.toInt(), 0xFFF2A541.toInt(),
+)

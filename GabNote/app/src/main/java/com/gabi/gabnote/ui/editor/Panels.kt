@@ -1,0 +1,257 @@
+package com.gabi.gabnote.ui.editor
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gabi.gabnote.data.entity.TagEntity
+import com.gabi.gabnote.data.media.MediaFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val Ink = Color(0xFF1F2330)
+private val Muted = Color(0xFF6B7180)
+private val Tile = Color(0xFFF1F3F7)
+
+/** Miniaturas ya cargadas (stickers y etiquetas). */
+private val thumbCache = LruCache<String, Bitmap>(80)
+
+/** Panel lateral derecho con título y botón para cerrar. */
+@Composable
+private fun SidePanelFrame(title: String, onClose: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(300.dp)
+            .padding(top = 76.dp, bottom = 76.dp, end = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 8.dp,
+    ) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
+                Text(
+                    "✕",
+                    fontSize = 18.sp,
+                    color = Muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onClose)
+                        .padding(8.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+fun StickersPanel(
+    vm: EditorViewModel,
+    onChooseFolder: () -> Unit,
+    onPick: (StickerFile) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SidePanelFrame("Stickers", onClose, modifier) {
+        if (vm.stickerFolder == null) {
+            Text(
+                "Elige tu carpeta de stickers. Solo se pide una vez: después se abre sola.",
+                color = Muted,
+                fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = onChooseFolder) { Text("Elegir carpeta") }
+            return@SidePanelFrame
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            items(vm.stickers, key = { it.uri.toString() }) { sticker ->
+                Box(
+                    Modifier
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Tile)
+                        .clickable { onPick(sticker) }
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UriThumb(sticker.uri)
+                }
+            }
+        }
+        TextButton(onClick = onChooseFolder) { Text("Cambiar carpeta") }
+    }
+}
+
+@Composable
+private fun UriThumb(uri: Uri) {
+    val context = LocalContext.current
+    val key = uri.toString()
+    val bitmap by produceState(initialValue = thumbCache.get(key), key) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) { MediaFiles.thumbnail(context, uri, 200) }?.also { thumbCache.put(key, it) }
+        }
+    }
+    bitmap?.let {
+        Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+fun TagsPanel(
+    vm: EditorViewModel,
+    onGo: (TagEntity) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SidePanelFrame("Etiquetas", onClose, modifier) {
+        if (vm.tags.isEmpty()) {
+            Text(
+                "Todavía no hay etiquetas. Elige \"Etiqueta\" en la barra y arrastra un rectángulo sobre la zona.",
+                color = Muted,
+                fontSize = 14.sp,
+            )
+            return@SidePanelFrame
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(vm.tags, key = { it.id }) { tag ->
+                val pageNumber = vm.pages.indexOfFirst { it.id == tag.pageId } + 1
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Tile)
+                        .clickable { onGo(tag) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) { tag.thumbFile?.let { TagThumb(it) } }
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(tag.name, color = Ink, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (pageNumber > 0) Text("Hoja $pageNumber", color = Muted, fontSize = 12.sp)
+                    }
+                    Text(
+                        "✕",
+                        color = Muted,
+                        fontSize = 14.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { vm.deleteTag(tag) }
+                            .padding(8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagThumb(file: String) {
+    val context = LocalContext.current
+    val bitmap by produceState(initialValue = thumbCache.get("tag:$file"), file) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                BitmapFactory.decodeFile(MediaFiles.tagThumb(context, file).path)
+            }?.also { thumbCache.put("tag:$file", it) }
+        }
+    }
+    bitmap?.let {
+        Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    }
+}
+
+/** Nombre para una etiqueta nueva, con la miniatura de la zona. */
+@Composable
+fun TagNameDialog(thumbnail: Bitmap?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva etiqueta") },
+        text = {
+            Column {
+                thumbnail?.let {
+                    Image(
+                        it.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Tile),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}

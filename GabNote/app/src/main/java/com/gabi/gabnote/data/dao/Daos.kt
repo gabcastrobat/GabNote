@@ -1,0 +1,263 @@
+package com.gabi.gabnote.data.dao
+
+import androidx.room.Dao
+import androidx.room.Embedded
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Transaction
+import com.gabi.gabnote.data.entity.ElementEntity
+import com.gabi.gabnote.data.entity.ElementType
+import com.gabi.gabnote.data.entity.ImageDataEntity
+import com.gabi.gabnote.data.entity.TagEntity
+import com.gabi.gabnote.data.entity.TapeDataEntity
+import com.gabi.gabnote.data.entity.TextDataEntity
+import com.gabi.gabnote.data.entity.NotebookEntity
+import com.gabi.gabnote.data.entity.PageEntity
+import com.gabi.gabnote.data.entity.StrokeDataEntity
+import kotlinx.coroutines.flow.Flow
+
+/** Un cuaderno para la lista de inicio, con su cantidad de hojas. */
+class NotebookSummary(
+    val id: Long,
+    val title: String,
+    val coverColor: Int,
+    val updatedAt: Long,
+    val pageCount: Int,
+    /** Hecho con un PDF. */
+    val isPdf: Boolean,
+)
+
+@Dao
+interface NotebookDao {
+    @Query(
+        "SELECT n.id, n.title, n.coverColor, n.updatedAt, " +
+            "(SELECT COUNT(*) FROM page p WHERE p.notebookId = n.id) AS pageCount, " +
+            "(n.pdfFile IS NOT NULL) AS isPdf " +
+            "FROM notebook n ORDER BY n.sortOrder"
+    )
+    fun observeSummaries(): Flow<List<NotebookSummary>>
+
+    @Query("SELECT * FROM notebook WHERE id = :id")
+    suspend fun get(id: Long): NotebookEntity?
+
+    @Query("SELECT pdfFile FROM notebook WHERE pdfFile IS NOT NULL")
+    suspend fun allPdfFiles(): List<String>
+
+    @Query("SELECT COALESCE(MIN(sortOrder), 0) FROM notebook")
+    suspend fun minSortOrder(): Int
+
+    @Insert
+    suspend fun insert(notebook: NotebookEntity): Long
+
+    @Query("UPDATE notebook SET title = :title, updatedAt = :now WHERE id = :id")
+    suspend fun rename(id: Long, title: String, now: Long)
+
+    @Query("UPDATE notebook SET updatedAt = :now WHERE id = :id")
+    suspend fun touch(id: Long, now: Long)
+
+    /** Borra el cuaderno con todas sus hojas y elementos, en orden de hijos a padre. */
+    @Transaction
+    suspend fun deleteWithContent(id: Long) {
+        deleteStrokeDataOf(id)
+        deleteImageDataOf(id)
+        deleteTapeDataOf(id)
+        deleteTextDataOf(id)
+        deleteTagsOf(id)
+        deleteElementsOf(id)
+        deletePagesOf(id)
+        delete(id)
+    }
+
+    @Query(
+        "DELETE FROM stroke_data WHERE elementId IN (SELECT e.id FROM element e " +
+            "JOIN page p ON p.id = e.pageId WHERE p.notebookId = :notebookId)"
+    )
+    suspend fun deleteStrokeDataOf(notebookId: Long)
+
+    @Query(
+        "DELETE FROM image_data WHERE elementId IN (SELECT e.id FROM element e " +
+            "JOIN page p ON p.id = e.pageId WHERE p.notebookId = :notebookId)"
+    )
+    suspend fun deleteImageDataOf(notebookId: Long)
+
+    @Query(
+        "DELETE FROM tape_data WHERE elementId IN (SELECT e.id FROM element e " +
+            "JOIN page p ON p.id = e.pageId WHERE p.notebookId = :notebookId)"
+    )
+    suspend fun deleteTapeDataOf(notebookId: Long)
+
+    @Query(
+        "DELETE FROM text_data WHERE elementId IN (SELECT e.id FROM element e " +
+            "JOIN page p ON p.id = e.pageId WHERE p.notebookId = :notebookId)"
+    )
+    suspend fun deleteTextDataOf(notebookId: Long)
+
+    @Query("DELETE FROM tag WHERE notebookId = :notebookId")
+    suspend fun deleteTagsOf(notebookId: Long)
+
+    @Query("DELETE FROM element WHERE pageId IN (SELECT id FROM page WHERE notebookId = :notebookId)")
+    suspend fun deleteElementsOf(notebookId: Long)
+
+    @Query("DELETE FROM page WHERE notebookId = :notebookId")
+    suspend fun deletePagesOf(notebookId: Long)
+
+    @Query("DELETE FROM notebook WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface PageDao {
+    @Query("SELECT * FROM page WHERE notebookId = :notebookId ORDER BY position")
+    suspend fun pagesOf(notebookId: Long): List<PageEntity>
+
+    @Insert
+    suspend fun insert(page: PageEntity): Long
+
+    @Insert
+    suspend fun insertAll(pages: List<PageEntity>)
+
+    @Query("UPDATE page SET templateId = :templateId, updatedAt = :now WHERE id = :id")
+    suspend fun setTemplate(id: Long, templateId: String, now: Long)
+
+    @Query("UPDATE page SET updatedAt = :now WHERE id = :id")
+    suspend fun touch(id: Long, now: Long)
+}
+
+/** Un trazo leído de la base: columnas de element + stroke_data. */
+class StrokeRow(
+    val id: Long,
+    val type: ElementType,
+    val zIndex: Int,
+    val brushFamily: String,
+    val colorArgb: Int,
+    val size: Float,
+    val epsilon: Float,
+    val inputs: ByteArray,
+)
+
+/** Una foto o sticker leído de la base: columnas de element + image_data. */
+class ImageRow(
+    val id: Long,
+    val type: ElementType,
+    val zIndex: Int,
+    @Embedded val data: ImageDataEntity,
+)
+
+/** Una cinta leída de la base: columnas de element + tape_data. */
+class TapeRow(
+    val id: Long,
+    val zIndex: Int,
+    @Embedded val data: TapeDataEntity,
+)
+
+/** Un texto leído de la base: columnas de element + text_data. */
+class TextRow(
+    val id: Long,
+    val zIndex: Int,
+    @Embedded val data: TextDataEntity,
+)
+
+@Dao
+interface ElementDao {
+    @Query(
+        "SELECT e.id, e.zIndex, x.* FROM element e JOIN text_data x ON x.elementId = e.id " +
+            "WHERE e.pageId = :pageId"
+    )
+    suspend fun textsForPage(pageId: Long): List<TextRow>
+
+    @Insert
+    suspend fun insertTextData(data: List<TextDataEntity>)
+
+    @Query("DELETE FROM text_data WHERE elementId IN (:ids)")
+    suspend fun deleteTextData(ids: List<Long>)
+
+    @Query(
+        "SELECT e.id, e.type, e.zIndex, s.brushFamily, s.colorArgb, s.size, s.epsilon, s.inputs " +
+            "FROM element e JOIN stroke_data s ON s.elementId = e.id " +
+            "WHERE e.pageId = :pageId ORDER BY e.zIndex, e.id"
+    )
+    suspend fun strokesForPage(pageId: Long): List<StrokeRow>
+
+    @Query(
+        "SELECT e.id, e.type, e.zIndex, i.* FROM element e JOIN image_data i ON i.elementId = e.id " +
+            "WHERE e.pageId = :pageId"
+    )
+    suspend fun imagesForPage(pageId: Long): List<ImageRow>
+
+    @Query(
+        "SELECT e.id, e.zIndex, t.* FROM element e JOIN tape_data t ON t.elementId = e.id " +
+            "WHERE e.pageId = :pageId"
+    )
+    suspend fun tapesForPage(pageId: Long): List<TapeRow>
+
+    @Query("SELECT file FROM image_data")
+    suspend fun allImageFiles(): List<String>
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM element")
+    suspend fun maxId(): Long
+
+    @Insert
+    suspend fun insertElements(elements: List<ElementEntity>)
+
+    @Insert
+    suspend fun insertStrokeData(data: List<StrokeDataEntity>)
+
+    @Insert
+    suspend fun insertImageData(data: List<ImageDataEntity>)
+
+    @Insert
+    suspend fun insertTapeData(data: List<TapeDataEntity>)
+
+    @Query("DELETE FROM stroke_data WHERE elementId IN (:ids)")
+    suspend fun deleteStrokeData(ids: List<Long>)
+
+    @Query("DELETE FROM image_data WHERE elementId IN (:ids)")
+    suspend fun deleteImageData(ids: List<Long>)
+
+    @Query("DELETE FROM tape_data WHERE elementId IN (:ids)")
+    suspend fun deleteTapeData(ids: List<Long>)
+
+    @Query("DELETE FROM element WHERE id IN (:ids)")
+    suspend fun deleteElements(ids: List<Long>)
+
+    /** Aplica un cambio de la hoja de una sola vez (todo o nada). */
+    @Transaction
+    suspend fun applyChange(
+        removedIds: List<Long>,
+        elements: List<ElementEntity>,
+        strokes: List<StrokeDataEntity>,
+        images: List<ImageDataEntity>,
+        tapes: List<TapeDataEntity>,
+        texts: List<TextDataEntity>,
+    ) {
+        if (removedIds.isNotEmpty()) {
+            deleteStrokeData(removedIds)
+            deleteImageData(removedIds)
+            deleteTapeData(removedIds)
+            deleteTextData(removedIds)
+            deleteElements(removedIds)
+        }
+        if (elements.isNotEmpty()) {
+            insertElements(elements)
+            if (strokes.isNotEmpty()) insertStrokeData(strokes)
+            if (images.isNotEmpty()) insertImageData(images)
+            if (tapes.isNotEmpty()) insertTapeData(tapes)
+            if (texts.isNotEmpty()) insertTextData(texts)
+        }
+    }
+}
+
+@Dao
+interface TagDao {
+    @Query("SELECT * FROM tag WHERE notebookId = :notebookId ORDER BY createdAt")
+    fun observeForNotebook(notebookId: Long): Flow<List<TagEntity>>
+
+    @Insert
+    suspend fun insert(tag: TagEntity): Long
+
+    @Query("DELETE FROM tag WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT thumbFile FROM tag WHERE thumbFile IS NOT NULL")
+    suspend fun allThumbFiles(): List<String>
+}

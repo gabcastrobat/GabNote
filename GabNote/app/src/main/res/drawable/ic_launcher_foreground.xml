@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cuaderno con un trazo y una estrellita. Zona segura: centro 66x66 de 108x108. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- hoja -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,30 L70,30 Q74,30 74,34 L74,76 Q74,80 70,80 L36,80 Q34,80 34,78 L34,32 Q34,30 36,30 Z" />
+    <!-- lomo -->
+    <path
+        android:fillColor="#FF5C6BC0"
+        android:pathData="M34,30 L41,30 L41,80 L34,80 Q34,80 34,78 L34,32 Q34,30 34,30 Z" />
+    <!-- trazo a mano -->
+    <path
+        android:strokeColor="#FF1E5EFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M47,62 Q52,52 56,60 T66,56" />
+    <!-- estrellita -->
+    <path
+        android:fillColor="#FFFFC107"
+        android:pathData="M62,38 L63.8,42.2 L68,42.6 L64.8,45.4 L65.8,49.6 L62,47.4 L58.2,49.6 L59.2,45.4 L56,42.6 L60.2,42.2 Z" />
+</vector>

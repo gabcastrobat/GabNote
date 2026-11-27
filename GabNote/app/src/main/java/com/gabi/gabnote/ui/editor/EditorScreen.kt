@@ -1,0 +1,330 @@
+package com.gabi.gabnote.ui.editor
+
+import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import java.io.File
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.gabi.gabnote.canvas.NoteCanvasView
+import com.gabi.gabnote.tools.ToolIcon
+import com.gabi.gabnote.tools.PageTemplate
+
+/**
+ * Pantalla del editor: lienzo a pantalla completa, la barra de herramientas arriba y abajo
+ * la vuelta a los cuadernos y el indicador de hoja (que también cambia el formato).
+ * El lienzo es una View: Compose solo le pasa lo que cambia.
+ */
+@Composable
+fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    LaunchedEffect(notebookId) { vm.open(notebookId) }
+    BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
+    // El lienzo, para insertar fotos y hacer parpadear zonas desde Compose.
+    var canvasRef by remember { mutableStateOf<NoteCanvasView?>(null) }
+    var panel by remember { mutableStateOf(SidePanel.NONE) }
+
+    fun insert(uri: Uri, sticker: Boolean) {
+        val canvas = canvasRef ?: return
+        vm.insertImage(uri, sticker, canvas.visibleCenter()) { item -> canvas.insertItem(item) }
+    }
+
+    // Galería: Photo Picker del sistema (no pide permisos de almacenamiento).
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) insert(uri, sticker = false)
+    }
+    // Cámara: la foto se guarda en un archivo temporal de la app y de ahí se copia comprimida.
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = cameraUri
+        if (ok && uri != null) insert(uri, sticker = false)
+    }
+    // 📄 Exportar: el selector de archivos de Android elige dónde guardar el PDF nuevo.
+    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) vm.exportPdf(uri)
+    }
+    fun chooseExportPlace(withTapes: Boolean) {
+        vm.askExport = false
+        vm.exportWithTapes = withTapes
+        runCatching { savePdf.launch(vm.exportFileName) }
+            .onFailure { vm.message = "No hay un selector de archivos disponible" }
+    }
+    // Carpeta de stickers: se elige una vez; el permiso queda guardado.
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.chooseStickerFolder(uri)
+    }
+
+    // Llegar a una etiqueta: cuando la hoja ya está en pantalla, parpadea la zona.
+    LaunchedEffect(vm.zoneToFlash, vm.document) {
+        val zone = vm.zoneToFlash ?: return@LaunchedEffect
+        if (vm.document != null && canvasRef?.document === vm.document) {
+            canvasRef?.flashZone(zone)
+            vm.zoneToFlash = null
+        }
+    }
+    LaunchedEffect(vm.message) {
+        vm.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            vm.message = null
+        }
+    }
+
+    Box(modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                NoteCanvasView(ctx).apply {
+                    onDocumentChanged = vm::onDocumentChanged
+                    onSwipe = { toNext -> if (toNext) vm.nextPage() else vm.previousPage() }
+                    onTagZone = { zone, thumb -> vm.pendingTag = zone to thumb }
+                    onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
+                    canvasRef = this
+                }
+            },
+            update = { canvas ->
+                canvas.tool = vm.tool
+                canvas.inkColor = vm.inkColor
+                canvas.shapePen = vm.shapePen
+                canvas.rulerVisible = vm.rulerVisible
+                canvas.magnifierZoom = vm.magnifierZoom
+                canvas.template = vm.currentTemplate
+                canvas.pdf = vm.pdf
+                canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)
+                if (canvas.document !== vm.document) {
+                    canvas.document = vm.document
+                    vm.onDocumentChanged()
+                }
+            },
+        )
+
+        Toolbar(
+            vm = vm,
+            onPhotoFromGallery = {
+                pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPhotoFromCamera = {
+                val uri = cameraFileUri(context)
+                cameraUri = uri
+                runCatching { takePhoto.launch(uri) }.onFailure { vm.message = "No hay una app de cámara disponible" }
+            },
+            onBeautify = {
+                // Con escritura seleccionada, la embellece; si no, activa el lazo para elegirla.
+                if (canvasRef?.beautifySelection() != true) {
+                    vm.selectLasso()
+                    vm.message = "➰ Encierra la escritura y toca ✨"
+                }
+            },
+            onExportPdf = { vm.askExport = true },
+            onOpenStickers = {
+                panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
+                if (vm.stickers.isEmpty()) vm.loadStickers()
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp),
+        )
+
+        Pill(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(16.dp)
+                .widthIn(max = 220.dp),
+            onClick = onBack,
+        ) {
+            Text(
+                text = "‹  ${vm.notebookTitle.ifEmpty { "Cuadernos" }}",
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        PageIndicator(
+            vm = vm,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(16.dp),
+        )
+
+        Pill(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+            onClick = { panel = if (panel == SidePanel.TAGS) SidePanel.NONE else SidePanel.TAGS },
+        ) {
+            Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp)
+        }
+
+        if (vm.importing) {
+            Pill(modifier = Modifier.align(Alignment.Center), onClick = {}) { Text("Insertando…", fontSize = 14.sp) }
+        }
+
+        when (panel) {
+            SidePanel.STICKERS -> StickersPanel(
+                vm = vm,
+                onChooseFolder = { pickFolder.launch(vm.stickerFolder) },
+                onPick = { insert(it.uri, sticker = true) },
+                onClose = { panel = SidePanel.NONE },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            SidePanel.TAGS -> TagsPanel(
+                vm = vm,
+                onGo = {
+                    vm.goToTag(it)
+                    panel = SidePanel.NONE
+                },
+                onClose = { panel = SidePanel.NONE },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+            SidePanel.NONE -> Unit
+        }
+    }
+
+    if (vm.askExport) {
+        AlertDialog(
+            onDismissRequest = { vm.askExport = false },
+            title = { Text("📄 Exportar PDF") },
+            text = {
+                Text(
+                    "Se crea un PDF nuevo con las páginas y todo lo que anotaste; el original no cambia.\n\n" +
+                        "¿Incluyo las cintas 🩹? Si las incluyes, en el PDF tapan lo que cubren."
+                )
+            },
+            confirmButton = { TextButton(onClick = { chooseExportPlace(withTapes = true) }) { Text("Con cintas") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.askExport = false }) { Text("Cancelar") }
+                    TextButton(onClick = { chooseExportPlace(withTapes = false) }) { Text("Sin cintas") }
+                }
+            },
+        )
+    }
+    vm.exportProgress?.let { (done, total) ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("📄 Exportando PDF") },
+            text = {
+                Column {
+                    Text("Hoja ${minOf(done + 1, total)} de $total")
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(progress = { done / total.toFloat() }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {},
+        )
+    }
+
+    BeautifyDialog(vm) { choice ->
+        vm.buildText(choice)?.let { (strokes, text) -> canvasRef?.replaceWithText(strokes, text) }
+    }
+
+    vm.pendingTag?.let { (_, thumb) ->
+        TagNameDialog(
+            thumbnail = thumb,
+            onSave = { vm.saveTag(it) },
+            onDismiss = { vm.pendingTag = null },
+        )
+    }
+}
+
+private enum class SidePanel { NONE, STICKERS, TAGS }
+
+/** Archivo temporal para la foto de la cámara, compartido con la app de cámara vía FileProvider. */
+private fun cameraFileUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val file = File(dir, "foto.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+}
+
+/** "Hoja X de N · Formato". Al tocarlo se elige el formato de esta hoja. */
+@Composable
+private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier) {
+    val total = vm.pages.size
+    if (total == 0) return
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Pill(onClick = { menuOpen = true }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Hoja ${vm.pageIndex + 1} de $total",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "  ·  ${vm.currentTemplate.label} ▾",
+                    fontSize = 14.sp,
+                    color = Color(0xFF6B7180),
+                )
+            }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            for (template in PageTemplate.entries) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = template.label,
+                            fontWeight = if (template == vm.currentTemplate) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    onClick = {
+                        vm.setTemplate(template)
+                        menuOpen = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = Color.White,
+        shadowElevation = 4.dp,
+    ) {
+        Box(
+            Modifier
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) { content() }
+    }
+}

@@ -1,0 +1,53 @@
+package com.gabi.gabnote.data.db
+
+import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import com.gabi.gabnote.data.dao.ElementDao
+import com.gabi.gabnote.data.dao.TagDao
+import com.gabi.gabnote.data.dao.NotebookDao
+import com.gabi.gabnote.data.dao.PageDao
+import com.gabi.gabnote.data.entity.ElementEntity
+import com.gabi.gabnote.data.entity.ImageDataEntity
+import com.gabi.gabnote.data.entity.TagEntity
+import com.gabi.gabnote.data.entity.TapeDataEntity
+import com.gabi.gabnote.data.entity.TextDataEntity
+import com.gabi.gabnote.data.entity.NotebookEntity
+import com.gabi.gabnote.data.entity.PageEntity
+import com.gabi.gabnote.data.entity.StrokeDataEntity
+
+@Database(
+    entities = [
+        NotebookEntity::class,
+        PageEntity::class,
+        ElementEntity::class,
+        StrokeDataEntity::class,
+        ImageDataEntity::class,
+        TapeDataEntity::class,
+        TagEntity::class,
+        TextDataEntity::class,
+    ],
+    version = 4,
+    exportSchema = true,
+    // v2 (Etapa 6) solo agrega tablas: Room migra solo, sin tocar lo ya guardado.
+    // v3 (Etapa 7) agrega la tabla de textos.
+    // v4 (Etapa 14) agrega las columnas del PDF (null en lo ya guardado).
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
+    ],
+)
+abstract class GabNoteDatabase : RoomDatabase() {
+    abstract fun notebookDao(): NotebookDao
+    abstract fun pageDao(): PageDao
+    abstract fun elementDao(): ElementDao
+    abstract fun tagDao(): TagDao
+
+    companion object {
+        fun create(context: Context): GabNoteDatabase =
+            Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db").build()
+    }
+}

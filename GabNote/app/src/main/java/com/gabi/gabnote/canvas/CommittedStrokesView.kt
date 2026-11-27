@@ -1,0 +1,296 @@
+package com.gabi.gabnote.canvas
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.view.View
+import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import com.gabi.gabnote.tools.PageTemplate
+import com.gabi.gabnote.tools.TextFonts
+import com.gabi.gabnote.tools.Textures
+
+/**
+ * Dibuja la hoja por capas, de abajo arriba:
+ * página del PDF (cuadernos PDF) → formato → fotos y stickers → resaltador → tinta → cintas → recuadro y ventana de la lupa.
+ * Así se puede escribir sobre una foto, el resaltador queda bajo la tinta y la cinta tapa todo.
+ * Solo se redibuja cuando cambia algo.
+ */
+class CommittedStrokesView(context: Context, private val viewport: Viewport) : View(context) {
+
+    private val renderer = CanvasStrokeRenderer.create(Textures.store)
+    private val templateRenderer = TemplateRenderer()
+    private val media = MediaCache(context).also { it.onLoaded = { invalidate() } }
+
+    var template: PageTemplate = PageTemplate.BLANK
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var document: PageDocument? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** PDF del cuaderno (si es un cuaderno PDF): sus páginas van de fondo, bajo todo lo demás. */
+    var pdf: PdfBackground? = null
+        set(value) {
+            if (field === value) return
+            field?.onUpdate = null
+            field = value
+            value?.onUpdate = { invalidate() }
+            requestPdfPages()
+            invalidate()
+        }
+
+    /** Página del PDF de la hoja actual (null en hojas normales) y las de sus vecinas. */
+    private var pdfPage: Int? = null
+    private var pdfNeighbours: List<Int> = emptyList()
+
+    fun setPdfPage(page: Int?, neighbours: List<Int>) {
+        if (page == pdfPage && neighbours == pdfNeighbours) return
+        pdfPage = page
+        pdfNeighbours = neighbours
+        requestPdfPages()
+        invalidate()
+    }
+
+    /** Pide la página actual y las vecinas con el ancho de la hoja en zoom de ajuste (= la vista). */
+    private fun requestPdfPages() {
+        val doc = pdf ?: return
+        val page = pdfPage
+        if (page == null) {
+            // Hoja en blanco agregada al final: igual se deja lista la página de al lado.
+            if (pdfNeighbours.isNotEmpty()) doc.show(pdfNeighbours.first(), pdfNeighbours.drop(1), width)
+            return
+        }
+        doc.show(page, pdfNeighbours, width)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        requestPdfPages()
+    }
+
+    private val pdfRect = RectF()
+    private val pdfDst = RectF()
+
+    /**
+     * Fondo PDF con la matriz [matrix]: la página entera y, si [sharp] y hay zoom, encima la
+     * zona visible dibujada a la resolución de la pantalla. No es un elemento de la hoja: no se
+     * borra ni se selecciona.
+     */
+    private fun drawPdf(canvas: Canvas, matrix: Matrix, sharp: Boolean) {
+        val doc = pdf ?: return
+        val index = pdfPage ?: return
+        if (!doc.pageRect(index, pdfRect)) return
+        pdfDst.set(pdfRect)
+        matrix.mapRect(pdfDst)
+        doc.base(index)?.let { canvas.drawBitmap(it, null, pdfDst, bitmapPaint) }
+        if (!sharp) return
+        // La base tiene la resolución del zoom de ajuste; con más zoom hace falta la zona nítida.
+        val baseWidth = width * pdfRect.width() / PageSize.WIDTH
+        if (pdfDst.width() <= baseWidth * 1.1f) {
+            doc.dropDetail()
+            return
+        }
+        doc.detail(index, matrix, width, height)?.let { d ->
+            pdfDst.set(d.pageRect)
+            matrix.mapRect(pdfDst)
+            canvas.drawBitmap(d.bitmap, null, pdfDst, bitmapPaint)
+        }
+    }
+
+    /** Cintas destapadas en esta sesión (al reabrir la hoja vuelven a estar tapadas). */
+    val revealedTapes = HashSet<Long>()
+
+    /** Ids seleccionados que se están moviendo; se dibujan con [selectionTransform]. */
+    private var movingIds: Set<Long> = emptySet()
+    private val selectionTransform = Matrix()
+    private val combined = Matrix()
+
+    /** Vista previa de mover/escalar/rotar: [transform] en coordenadas de la hoja. */
+    fun previewTransform(ids: Set<Long>, transform: Matrix?) {
+        if (transform == null) {
+            movingIds = emptySet()
+            selectionTransform.reset()
+        } else {
+            movingIds = ids
+            selectionTransform.set(transform)
+        }
+        invalidate()
+    }
+
+    /** Lupa (la fija [NoteCanvasView]); si está activa se dibuja su recuadro y su ventana. */
+    var magnifier: Magnifier? = null
+
+    private val density = resources.displayMetrics.density
+    private val sourceRect = RectF()
+    private val lensBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = 0xFF3F51B5.toInt()
+    }
+    private val lensSource = Paint(lensBorder).apply {
+        pathEffect = DashPathEffect(floatArrayOf(8f * density, 5f * density), 0f)
+    }
+    private val lensShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x33000000
+        setShadowLayer(12f * density, 0f, 3f * density, 0x55000000)
+    }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val placeholder = Paint().apply { color = 0xFFEDEFF3.toInt() }
+    private val srcRect = Rect()
+    private val dstRect = RectF()
+
+    private var eraserX = 0f
+    private var eraserY = 0f
+    private var eraserRadius = 0f
+    private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = Color.argb(160, 90, 90, 90)
+    }
+
+    /** Muestra el círculo del borrador en coordenadas de pantalla; radio 0 lo oculta. */
+    fun showEraser(x: Float, y: Float, radius: Float) {
+        eraserX = x
+        eraserY = y
+        eraserRadius = radius
+        invalidate()
+    }
+
+    /**
+     * Durante un gesto de zoom o desplazamiento la capa se "congela": se dibuja una vez con la
+     * matriz del comienzo y el gesto solo la mueve y escala como imagen (rápido en el Helio G88).
+     * Al soltar se descongela y se redibuja nítida con la matriz final.
+     */
+    private var frozen: Matrix? = null
+
+    fun freeze() {
+        frozen = Matrix(viewport.pageToScreen)
+    }
+
+    fun unfreeze() {
+        frozen = null
+        invalidate()
+    }
+
+    private val pageScreenRect = RectF()
+    private val paperPaint = Paint().apply { color = Color.WHITE }
+
+    override fun onDraw(canvas: Canvas) {
+        val base = frozen ?: viewport.pageToScreen
+        // El papel: blanco dentro de la hoja; fuera queda el fondo gris del lienzo.
+        pageScreenRect.set(PageSize.rect)
+        base.mapRect(pageScreenRect)
+        canvas.drawRect(pageScreenRect, paperPaint)
+        drawPdf(canvas, base, sharp = frozen == null)
+        templateRenderer.draw(canvas, template, base, width, height)
+        val doc = document
+        if (doc != null) {
+            combined.set(selectionTransform)
+            combined.postConcat(base)
+            drawPage(canvas, doc, base, preview = true)
+        }
+        magnifier?.takeIf { it.active }?.let { drawMagnifier(canvas, it, doc) }
+        if (eraserRadius > 0f) canvas.drawCircle(eraserX, eraserY, eraserRadius, eraserPaint)
+    }
+
+    /** Dibuja todas las capas de la hoja con la matriz [base] (pantalla o ventana de la lupa). */
+    fun drawPage(canvas: Canvas, doc: PageDocument, base: Matrix, preview: Boolean = false) {
+        val items = doc.items
+        fun matrixOf(item: PageItem) = if (preview && item.id in movingIds) combined else base
+        for (item in items) if (item is ImageItem) drawImage(canvas, item, matrixOf(item))
+        // Sobre una página PDF el resaltador se mezcla "multiplicando": tiñe el papel pero el
+        // texto impreso de abajo queda negro y nítido, como un resaltador de verdad.
+        val multiply = pdf != null && pdfPage != null && items.any { it is InkItem && it.pen.isHighlighter }
+        if (multiply) canvas.saveLayer(null, HighlighterBlend.paint)
+        for (item in items) if (item is InkItem && item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        if (multiply) canvas.restore()
+        for (item in items) if (item is InkItem && !item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        for (item in items) if (item is TextItem) drawText(canvas, item, matrixOf(item))
+        for (item in items) if (item is TapeItem) {
+            canvas.save()
+            canvas.concat(matrixOf(item))
+            Tapes.draw(canvas, item, covered = item.id !in revealedTapes)
+            canvas.restore()
+        }
+    }
+
+    private fun drawImage(canvas: Canvas, item: ImageItem, matrix: Matrix) {
+        canvas.save()
+        canvas.concat(matrix)
+        canvas.translate(item.cx, item.cy)
+        canvas.rotate(item.rotation)
+        dstRect.set(-item.w / 2, -item.h / 2, item.w / 2, item.h / 2)
+        val bmp = media.get(item.file)
+        if (bmp == null) {
+            // Mientras carga: un recuadro gris (los stickers, nada).
+            if (!item.sticker) canvas.drawRect(dstRect, placeholder)
+        } else {
+            srcRect.set(
+                (item.crop.left * bmp.width).toInt(),
+                (item.crop.top * bmp.height).toInt(),
+                (item.crop.right * bmp.width).toInt(),
+                (item.crop.bottom * bmp.height).toInt(),
+            )
+            canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
+        }
+        canvas.restore()
+    }
+
+    /**
+     * CanvasStrokeRenderer.draw NO aplica la matriz al lienzo (solo la usa para la calidad del
+     * borde): hay que aplicarla aquí. Con la hoja sin zoom la matriz es la identidad y no se
+     * notaba; en la lupa (2x–4x) los trazos salían en su tamaño y lugar normales.
+     */
+    private fun drawStroke(canvas: Canvas, item: InkItem, matrix: Matrix) {
+        canvas.save()
+        canvas.concat(matrix)
+        renderer.draw(canvas, item.stroke, matrix)
+        canvas.restore()
+    }
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+
+    private fun drawText(canvas: Canvas, item: TextItem, matrix: Matrix) {
+        textPaint.typeface = TextFonts.typeface(context, item.font)
+        textPaint.textSize = item.size
+        textPaint.color = item.color
+        canvas.save()
+        canvas.concat(matrix)
+        canvas.translate(item.cx, item.cy)
+        canvas.rotate(item.rotation)
+        // Caja centrada: la línea base queda donde corresponde según la fuente.
+        val m = textPaint.fontMetrics
+        canvas.drawText(item.text, -item.w / 2, -item.h / 2 - m.ascent, textPaint)
+        canvas.restore()
+    }
+
+    /** Recuadro de la zona ampliada y la ventana con la hoja a mayor tamaño. */
+    private fun drawMagnifier(canvas: Canvas, lens: Magnifier, doc: PageDocument?) {
+        lens.source(sourceRect)
+        viewport.pageToScreen.mapRect(sourceRect)
+        canvas.drawRect(sourceRect, lensSource)
+
+        val w = lens.window
+        val radius = 16f * density
+        canvas.drawRoundRect(w, radius, radius, lensShadow)
+        canvas.save()
+        canvas.clipRect(w)
+        canvas.drawColor(Color.WHITE)
+        drawPdf(canvas, lens.pageToWindow, sharp = false)
+        templateRenderer.draw(canvas, template, lens.pageToWindow, width, height)
+        if (doc != null) drawPage(canvas, doc, lens.pageToWindow)
+        canvas.restore()
+        canvas.drawRoundRect(w, radius, radius, lensBorder)
+    }
+}

@@ -44,6 +44,18 @@ interface RestoreDao {
     @Query("UPDATE folder SET uid = $SQL_UUID WHERE id = :id")
     suspend fun rekeyFolder(id: Long)
 
+    @Query("UPDATE link SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyLink(id: Long)
+
+    @Query("UPDATE link SET uid = $SQL_UUID WHERE pageId = :pageId")
+    suspend fun rekeyLinksOfPage(pageId: Long)
+
+    @Query("UPDATE link SET uid = $SQL_UUID WHERE pageId IN (SELECT id FROM page WHERE notebookId = :notebookId)")
+    suspend fun rekeyLinksOfNotebook(notebookId: Long)
+
+    @Query("UPDATE link SET updatedAt = :now WHERE uid IN (:uids) AND updatedAt < :now")
+    suspend fun touchLinks(uids: List<String>, now: Long)
+
     /** Plantilla con id nuevo; sus hojas la siguen usando (Etapa 26). */
     @androidx.room.Transaction
     suspend fun rekeyTemplate(old: String, new: String) {
@@ -77,6 +89,7 @@ interface RestoreDao {
         "SELECT uid FROM notebook WHERE uid IN (:uids) UNION SELECT uid FROM page WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM element WHERE uid IN (:uids) UNION SELECT uid FROM tag WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM folder WHERE uid IN (:uids) UNION SELECT id FROM template WHERE id IN (:uids) " +
+            "UNION SELECT uid FROM link WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
     )
     suspend fun knownUids(uids: List<String>): List<String>

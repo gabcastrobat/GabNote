@@ -55,7 +55,14 @@ import com.gabi.gabnote.tools.PageTemplate
  */
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun EditorScreen(
+    notebookId: Long,
+    vm: EditorViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Etapa 28: un enlace lleva a otro cuaderno. */
+    onOpenNotebook: (Long) -> Unit = {},
+) {
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     BackHandler(onBack = onBack)
     // Etapa 19: celular (pantalla chica).
@@ -137,6 +144,21 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
         onPauseOrDispose { }
     }
 
+    // Etapa 28: elegir o editar el destino de un enlace.
+    if (vm.linkZone != null || vm.editingLink != null) {
+        val notebooks by vm.notebooksForLinks.collectAsState()
+        LinkDialog(
+            pages = vm.pages,
+            currentPageId = vm.currentPage?.id,
+            notebooks = notebooks,
+            currentNotebookId = vm.notebookId,
+            initial = vm.editingLink,
+            onSave = vm::saveLink,
+            onDelete = if (vm.editingLink != null) vm::deleteLink else null,
+            onDismiss = { vm.linkZone = null; vm.editingLink = null },
+        )
+    }
+
     // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
     androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
 
@@ -150,6 +172,10 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     onTagZone = { zone, thumb -> vm.pendingTag = zone to thumb }
                     // Etapa 27: la hoja continua crece al escribir cerca del borde de abajo.
                     onGrow = vm::growPage
+                    // Etapa 28: enlaces.
+                    onLinkZone = { zone -> vm.linkZone = zone }
+                    onOpenLink = { link -> vm.openLink(link, onOpenNotebook) }
+                    onEditLink = { link -> vm.editingLink = link }
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
                     // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
                     onTextEditing = { style ->
@@ -171,6 +197,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 canvas.template = vm.currentTemplate
                 canvas.templateImage = vm.templateBitmap
                 canvas.continuous = vm.continuous
+                canvas.links = vm.links
                 canvas.pageHeight = vm.currentPageHeight
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading

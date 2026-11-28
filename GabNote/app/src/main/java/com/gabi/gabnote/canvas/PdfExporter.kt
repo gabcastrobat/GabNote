@@ -45,7 +45,15 @@ class PdfExporter(private val context: Context) {
         val templateFile: String? = null,
         /** Etapa 27: alto de la hoja (la hoja continua sale partida en páginas del tamaño normal). */
         val heightPt: Float = PageSize.HEIGHT,
+        /** Etapa 28: uid de la hoja (destino de los enlaces a ella) y sus enlaces. */
+        val uid: String? = null,
+        val links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList(),
     )
+
+    /** Qué parte de qué hoja quedó en cada página del PDF (para ubicar los enlaces). */
+    private class Placed(val page: Page, val region: RectF, val width: Float, val height: Float)
+
+    private val placed = ArrayList<Placed>()
 
     private val templates = TemplateRenderer()
     private val raster = PageRaster(context, imageMaxSide = 2048)
@@ -56,12 +64,26 @@ class PdfExporter(private val context: Context) {
         val fd = pdf?.takeIf { it.exists() }?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
         val source = fd?.let { PdfRenderer(it) }
         val document = PdfDocument()
+        placed.clear()
         try {
             pages.forEachIndexed { i, page ->
                 exportPage(document, i, page, source, includeTapes)
                 onPage(i + 1)
             }
-            document.writeTo(out)
+            val links = pdfLinks()
+            if (links.isEmpty()) {
+                document.writeTo(out)
+            } else {
+                // Etapa 28: PdfDocument no sabe de enlaces; se agregan al archivo ya escrito.
+                val temp = File.createTempFile("export", ".pdf", context.cacheDir)
+                try {
+                    temp.outputStream().use { document.writeTo(it) }
+                    if (!PdfLinkWriter.addLinks(temp, links)) android.util.Log.w("GabNote", "El PDF quedó sin enlaces")
+                    temp.inputStream().use { it.copyTo(out) }
+                } finally {
+                    temp.delete()
+                }
+            }
         } finally {
             document.close()
             source?.close()
@@ -140,6 +162,7 @@ class PdfExporter(private val context: Context) {
             // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
             raster.drawItems(canvas, items.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
 
+            placed += Placed(page, RectF(region), ptsW.roundToInt().toFloat(), ptsH.roundToInt().toFloat())
             val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), document.pages.size + 1).create()
             val out = document.startPage(info)
             out.canvas.save()
@@ -159,6 +182,41 @@ class PdfExporter(private val context: Context) {
         } finally {
             bmp.recycle()
         }
+    }
+
+    /**
+     * Los enlaces de cada página del PDF, en puntos (origen abajo a la izquierda). Un enlace va en
+     * la página donde cae su centro (en la hoja continua, el tramo que lo tiene). Los enlaces a una
+     * hoja apuntan a la primera página del PDF de esa hoja; los que llevan a otro cuaderno, o a una
+     * hoja que no se exportó, no van.
+     */
+    private fun pdfLinks(): List<PdfLinkWriter.Link> {
+        val out = ArrayList<PdfLinkWriter.Link>()
+        placed.forEachIndexed { index, p ->
+            val kx = p.width / p.region.width()
+            val ky = p.height / p.region.height()
+            for (l in p.page.links) {
+                val cx = (l.left + l.right) / 2
+                val cy = (l.top + l.bottom) / 2
+                if (!p.region.contains(cx, cy)) continue
+                val rect = RectF(
+                    ((l.left - p.region.left) * kx).coerceIn(0f, p.width),
+                    (p.height - (l.top - p.region.top) * ky).coerceIn(0f, p.height),
+                    ((l.right - p.region.left) * kx).coerceIn(0f, p.width),
+                    (p.height - (l.bottom - p.region.top) * ky).coerceIn(0f, p.height),
+                )
+                // En PdfLinkWriter, rect.top es el borde de arriba (y mayor) y rect.bottom el de abajo.
+                when (l.type) {
+                    com.gabi.gabnote.data.entity.LinkType.URL -> out += PdfLinkWriter.Link.Uri(index, rect, l.target)
+                    com.gabi.gabnote.data.entity.LinkType.PAGE -> {
+                        val target = placed.indexOfFirst { it.page.uid == l.target }
+                        if (target >= 0) out += PdfLinkWriter.Link.GoTo(index, rect, target, placed[target].height)
+                    }
+                    com.gabi.gabnote.data.entity.LinkType.NOTEBOOK -> Unit
+                }
+            }
+        }
+        return out
     }
 
     /** El elemento cae entero (con 2 unidades de margen) dentro de la página del PDF. */

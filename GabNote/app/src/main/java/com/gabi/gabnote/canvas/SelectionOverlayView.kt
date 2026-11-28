@@ -27,7 +27,7 @@ private const val LASER_FADE_OUT_MS = 400L
 
 class SelectionOverlayView(context: Context, private val viewport: Viewport) : View(context) {
 
-    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DUPLICATE, DELETE, CROP, BEAUTIFY }
+    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DUPLICATE, LINK, DELETE, CROP, BEAUTIFY }
 
     private val density = resources.displayMetrics.density
     private val handleRadius = 11f * density
@@ -289,6 +289,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     private fun menuIcon(t: Target): ToolIcon? = when (t) {
         Target.COPY -> ToolIcon.COPY
         Target.DUPLICATE -> ToolIcon.DUPLICATE
+        Target.LINK -> ToolIcon.LINK
         Target.DELETE -> ToolIcon.DELETE
         Target.CROP -> ToolIcon.CROP
         Target.BEAUTIFY -> ToolIcon.BEAUTIFY
@@ -369,7 +370,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
         // Etapa 23: Copiar (al portapapeles) y Duplicar (en la misma hoja) son botones distintos.
         // El último lugar es para Recortar (fotos) o Embellecer (escritura): nunca van juntos.
         val targets = listOfNotNull(
-            Target.COPY, Target.DUPLICATE, Target.DELETE,
+            Target.COPY, Target.DUPLICATE, Target.LINK, Target.DELETE,
             Target.CROP.takeIf { showCrop }, Target.BEAUTIFY.takeIf { showBeautify },
         )
         val gapX = 8f * density

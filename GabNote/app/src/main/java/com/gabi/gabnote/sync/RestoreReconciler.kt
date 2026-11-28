@@ -69,17 +69,20 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
                         restore.rekeyPagesOfNotebook(nb.id)
                         restore.rekeyElementsOfNotebook(nb.id)
                         restore.rekeyTagsOfNotebook(nb.id)
+                        restore.rekeyLinksOfNotebook(nb.id)
                         revived++
                     }
                     SyncKind.PAGE -> apply.page(uid)?.let { p ->
                         restore.rekeyPage(p.id)
                         restore.rekeyElementsOfPage(p.id)
                         restore.rekeyTagsOfPage(p.id)
+                        restore.rekeyLinksOfPage(p.id)
                         revived++
                     }
                     SyncKind.ELEMENT -> apply.element(uid)?.let { restore.rekeyElement(it.id); revived++ }
                     SyncKind.TAG -> apply.tag(uid)?.let { restore.rekeyTag(it.id); revived++ }
                     SyncKind.FOLDER -> apply.folder(uid)?.let { restore.rekeyFolder(it.id); revived++ }
+                    SyncKind.LINK -> apply.link(uid)?.let { restore.rekeyLink(it.id); revived++ }
                     SyncKind.TEMPLATE -> apply.template(uid)?.let {
                         restore.rekeyTemplate(it.id, com.gabi.gabnote.data.entity.newUid())
                         revived++
@@ -104,6 +107,7 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
             for (chunk in changed.filterValues { it == SyncKind.PAGE }.keys.chunked(CHUNK)) restore.touchPages(chunk, now)
             for (chunk in changed.filterValues { it == SyncKind.FOLDER }.keys.chunked(CHUNK)) restore.touchFolders(chunk, now)
             for (chunk in changed.filterValues { it == SyncKind.TEMPLATE }.keys.chunked(CHUNK)) restore.touchTemplates(chunk, now)
+            for (chunk in changed.filterValues { it == SyncKind.LINK }.keys.chunked(CHUNK)) restore.touchLinks(chunk, now)
 
             // 4) Todo lo del backup se vuelve a subir (con sus archivos) y el cursor salta al final.
             sync.seedAll(now)

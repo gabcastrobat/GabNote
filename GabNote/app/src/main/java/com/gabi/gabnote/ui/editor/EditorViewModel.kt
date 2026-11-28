@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -110,6 +111,85 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
+
+    // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
+
+    /** Enlaces de la hoja actual. */
+    var links by mutableStateOf<List<com.gabi.gabnote.data.entity.LinkEntity>>(emptyList())
+        private set
+
+    /** Zona recién elegida con el lazo para enlazar (muestra el diálogo). */
+    var linkZone by mutableStateOf<RectF?>(null)
+
+    /** Enlace que se está editando (mantener presionado). */
+    var editingLink by mutableStateOf<com.gabi.gabnote.data.entity.LinkEntity?>(null)
+
+    /** Cuadernos para elegir como destino. */
+    val notebooksForLinks: StateFlow<List<com.gabi.gabnote.data.dao.NotebookSummary>> =
+        repository.observeNotebooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { currentPage?.id }
+                .flatMapLatest { id -> if (id == null) kotlinx.coroutines.flow.flowOf(emptyList()) else repository.observeLinks(id) }
+                .collect { links = it }
+        }
+    }
+
+    /** Guarda el enlace nuevo ([linkZone]) o el editado ([editingLink]). */
+    fun saveLink(type: com.gabi.gabnote.data.entity.LinkType, target: String) {
+        val value = if (type == com.gabi.gabnote.data.entity.LinkType.URL) com.gabi.gabnote.ui.editor.normalizeUrl(target) else target
+        editingLink?.let { repository.updateLink(it.id, type, value) }
+        val zone = linkZone
+        val nb = notebookId
+        val page = currentPage
+        if (editingLink == null && zone != null && nb != null && page != null) {
+            repository.addLink(nb, page.id, zone, type, value)
+            message = "🔗 Enlace listo. Tócalo con el dedo para abrirlo."
+        }
+        linkZone = null
+        editingLink = null
+    }
+
+    fun deleteLink() {
+        editingLink?.let { repository.deleteLink(it.id) }
+        editingLink = null
+    }
+
+    /**
+     * Abre lo que enlaza [link]: otra hoja de este cuaderno (va a ella), otro cuaderno (lo pide a
+     * [openNotebook], en la hoja si es una hoja) o una página web (el navegador).
+     */
+    fun openLink(link: com.gabi.gabnote.data.entity.LinkEntity, openNotebook: (Long) -> Unit) {
+        val app = getApplication<Application>()
+        when (link.type) {
+            com.gabi.gabnote.data.entity.LinkType.URL -> {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(link.target))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { app.startActivity(intent) }.onFailure { message = "No hay una app para abrir ese enlace" }
+            }
+            com.gabi.gabnote.data.entity.LinkType.PAGE -> viewModelScope.launch {
+                val page = repository.pageByUid(link.target)
+                when {
+                    page == null -> message = "La hoja de este enlace ya no existe"
+                    page.notebookId == notebookId -> goToZone(page.id, null)
+                    else -> {
+                        openAtZone = page.id to null
+                        openNotebook(page.notebookId)
+                    }
+                }
+            }
+            com.gabi.gabnote.data.entity.LinkType.NOTEBOOK -> viewModelScope.launch {
+                val nb = repository.notebookByUid(link.target)
+                when {
+                    nb == null -> message = "El cuaderno de este enlace ya no existe"
+                    nb.id == notebookId -> goToZone(pages.firstOrNull()?.id ?: return@launch, null)
+                    else -> openNotebook(nb.id)
+                }
+            }
+        }
+    }
 
     // ---- Hoja que se alarga (Etapa 27) ---------------------------------------------------------
 
@@ -617,6 +697,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         items, PageTemplate.fromId(page.templateId), page.pdfPage,
                         templateFile = com.gabi.gabnote.data.entity.TemplateEntity.idOf(page.templateId)?.let(templateFiles::get),
                         heightPt = page.heightPt,
+                        uid = page.uid,
+                        links = repository.linksOf(page.id),
                     )
                 }
                 withContext(Dispatchers.IO) {

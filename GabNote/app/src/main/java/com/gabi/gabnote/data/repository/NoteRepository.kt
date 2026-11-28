@@ -466,6 +466,50 @@ class NoteRepository(private val db: GabNoteDatabase) {
             updatedAt = now,
         )
 
+    // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
+
+    fun observeLinks(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>> = db.linkDao().observeForPage(pageId)
+
+    suspend fun linksOf(pageId: Long): List<com.gabi.gabnote.data.entity.LinkEntity> = run { db.linkDao().forPage(pageId) }
+
+    fun addLink(notebookId: Long, pageId: Long, zone: android.graphics.RectF, type: com.gabi.gabnote.data.entity.LinkType, target: String) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val link = com.gabi.gabnote.data.entity.LinkEntity(
+                pageId = pageId, left = zone.left, top = zone.top, right = zone.right, bottom = zone.bottom,
+                type = type, target = target, createdAt = now, updatedAt = now,
+            )
+            db.linkDao().insert(link)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.LINK, listOf(link.uid), now)
+        }
+    }
+
+    fun updateLink(id: Long, type: com.gabi.gabnote.data.entity.LinkType, target: String) = enqueue {
+        db.withTransaction {
+            val link = db.linkDao().get(id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            db.linkDao().update(id, type, target, now)
+            recordUpserts(SyncKind.LINK, listOf(link.uid), now)
+        }
+    }
+
+    fun deleteLink(id: Long) = enqueue {
+        db.withTransaction {
+            val link = db.linkDao().get(id) ?: return@withTransaction
+            db.linkDao().delete(id)
+            recordDeletes(SyncKind.LINK, listOf(link.uid), System.currentTimeMillis())
+        }
+    }
+
+    suspend fun pageByUid(uid: String): PageEntity? = run { db.linkDao().pageByUid(uid) }
+
+    suspend fun notebookByUid(uid: String): NotebookEntity? = run { db.linkDao().notebookByUid(uid) }
+
+    suspend fun pageUid(pageId: Long): String? = run { db.pageDao().uidOf(pageId) }
+
+    suspend fun notebookUid(notebookId: Long): String? = run { db.notebookDao().uidOf(notebookId) }
+
     // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
 
     fun observeTemplates(): Flow<List<com.gabi.gabnote.data.entity.TemplateEntity>> = db.templateDao().observeAll()

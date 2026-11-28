@@ -70,6 +70,11 @@ class MainActivity : ComponentActivity() {
                             editorVm.close()
                             openNotebook = null
                         },
+                        // Etapa 28: un enlace a otro cuaderno.
+                        onOpenNotebook = { other ->
+                            editorVm.close()
+                            openNotebook = other
+                        },
                     )
                 }
             }

@@ -247,6 +247,35 @@ data class TagEntity(
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
+/** Adónde lleva un enlace (Etapa 28). */
+enum class LinkType { PAGE, NOTEBOOK, URL }
+
+/**
+ * Enlace (Etapa 28): una zona de una hoja ([left]..[bottom], en unidades de la hoja) que lleva a
+ * otra hoja, a otro cuaderno o a una página web. [target] es el uid de la hoja o del cuaderno, o
+ * la dirección web. Se puede editar (gana el cambio más reciente).
+ */
+@Entity(
+    tableName = "link",
+    foreignKeys = [
+        ForeignKey(entity = PageEntity::class, parentColumns = ["id"], childColumns = ["pageId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("pageId"), Index(value = ["uid"], unique = true)],
+)
+data class LinkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pageId: Long,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val type: LinkType,
+    val target: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+)
+
 /**
  * Detalle de un texto: una línea embellecida con fuente manuscrita ([boxWidth] = 0) o, desde la
  * Etapa 22, un cuadro de texto escrito con teclado ([boxWidth] > 0: ancho del cuadro, en el que
@@ -284,7 +313,7 @@ data class TextDataEntity(
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK }
 
 enum class SyncOp { UPSERT, DELETE }
 

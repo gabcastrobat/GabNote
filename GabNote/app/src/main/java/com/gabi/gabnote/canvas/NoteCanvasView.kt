@@ -219,6 +219,37 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         setSelection(listOf(item))
     }
 
+    // ---- Enlaces (Etapa 28) --------------------------------------------------------------------
+
+    /** Enlaces de la hoja actual: se dibujan y se abren con el dedo. */
+    var links: List<com.gabi.gabnote.data.entity.LinkEntity>
+        get() = committed.links
+        set(value) {
+            committed.links = value
+        }
+
+    /** "Enlazar" del lazo: zona (en la hoja) para la que se elige un destino. */
+    var onLinkZone: ((RectF) -> Unit)? = null
+
+    /** Un toque con el dedo sobre un enlace lo abre; mantenerlo presionado lo edita. */
+    var onOpenLink: ((com.gabi.gabnote.data.entity.LinkEntity) -> Unit)? = null
+    var onEditLink: ((com.gabi.gabnote.data.entity.LinkEntity) -> Unit)? = null
+
+    /** El enlace en (x, y) de la pantalla, con un poco de margen para el dedo. */
+    private fun linkAt(x: Float, y: Float): com.gabi.gabnote.data.entity.LinkEntity? {
+        if (links.isEmpty()) return null
+        val p = toScreenPage(x, y)
+        val pad = 16f * density / viewport.scale
+        return links.lastOrNull { p[0] >= it.left - pad && p[0] <= it.right + 40f + pad && p[1] >= it.top - pad && p[1] <= it.bottom + pad }
+    }
+
+    private var linkHold: Runnable? = null
+
+    private fun cancelLinkHold() {
+        linkHold?.let { removeCallbacks(it) }
+        linkHold = null
+    }
+
     /** "Copiar" del lazo (Etapa 23): la selección va al portapapeles de GabNote. */
     var onCopy: ((items: List<PageItem>) -> Unit)? = null
 
@@ -415,6 +446,17 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                         swipeX = x
                         swipeY = y
                         downTime = event.eventTime
+                        // Etapa 28: mantener el dedo sobre un enlace lo edita.
+                        linkAt(x, y)?.let { link ->
+                            cancelLinkHold()
+                            linkHold = Runnable {
+                                linkHold = null
+                                if (fingerAction == FingerAction.PAN) endViewGesture()
+                                fingerAction = FingerAction.NONE
+                                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                onEditLink?.invoke(link)
+                            }.also { postDelayed(it, 550) }
+                        }
                         // Con zoom mayor al de ajuste un dedo desplaza; en el de ajuste, pasa de hoja.
                         // Etapa 27: en la hoja continua desplaza siempre (para hoja nueva hay un botón).
                         if (isZoomedIn() || continuous) {
@@ -426,6 +468,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                cancelLinkHold()
                 if (fingerAction == FingerAction.MANIPULATE) cancelManipulation()
                 val wasViewGesture = fingerAction == FingerAction.PAN
                 fingerAction = when {
@@ -453,6 +496,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (linkHold != null && hypot(event.x - swipeX, event.y - swipeY) > 12f * density) cancelLinkHold()
                 when (fingerAction) {
                     FingerAction.MANIPULATE -> updateManipulation(event.x, event.y)
                     FingerAction.PAN -> updateViewGesture(
@@ -502,6 +546,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             }
 
             MotionEvent.ACTION_UP -> {
+                cancelLinkHold()
                 when (fingerAction) {
                     FingerAction.MANIPULATE -> {
                         updateManipulation(event.x, event.y)
@@ -1323,6 +1368,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             when (menu) {
                 SelectionOverlayView.Target.COPY -> onCopy?.invoke(selected.toList())
                 SelectionOverlayView.Target.DUPLICATE -> duplicateSelection()
+                SelectionOverlayView.Target.LINK -> Selection.bounds(selected)?.let { zone ->
+                    clearSelection()
+                    onLinkZone?.invoke(zone)
+                }
                 SelectionOverlayView.Target.DELETE -> deleteSelection()
                 SelectionOverlayView.Target.CROP -> beginCrop()
                 SelectionOverlayView.Target.BEAUTIFY -> beautifySelection()
@@ -1625,6 +1674,12 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private var lastTapY = 0f
 
     private fun onFingerTap(x: Float, y: Float, time: Long) {
+        // Etapa 28: un toque sobre un enlace lo abre.
+        linkAt(x, y)?.let { link ->
+            lastTapTime = 0L
+            onOpenLink?.invoke(link)
+            return
+        }
         val isDouble = time - lastTapTime < 300 && hypot(x - lastTapX, y - lastTapY) < 40f * density
         if (isDouble) {
             // Doble toque: vuelve al zoom de ajuste (deshace también el toque de la cinta).

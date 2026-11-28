@@ -55,11 +55,30 @@ data class PushBatch(
     val folders: List<FolderDto> = emptyList(),
     /** Etapa 26. */
     val templates: List<TemplateDto> = emptyList(),
+    /** Etapa 28. */
+    val links: List<LinkDto> = emptyList(),
 ) {
     fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
-        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty()
-    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size + templates.size
+        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty()
+    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size +
+        templates.size + links.size
 }
+
+/** Enlace (Etapa 28). [type]: PAGE, NOTEBOOK o URL; [target]: uid de la hoja o del cuaderno, o la dirección. */
+@Serializable
+data class LinkDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    @SerialName("page_uid") val pageUid: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val type: String,
+    val target: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
 
 /** Plantilla propia (Etapa 26). [file]: nombre de su imagen en el bucket (tipo "templates"). */
 @Serializable

@@ -50,6 +50,9 @@ interface SyncApplyDao {
     @Query("SELECT * FROM template WHERE id = :id")
     suspend fun template(id: String): com.gabi.gabnote.data.entity.TemplateEntity?
 
+    @Query("SELECT * FROM link WHERE uid = :uid")
+    suspend fun link(uid: String): com.gabi.gabnote.data.entity.LinkEntity?
+
     @Query("SELECT * FROM page WHERE uid = :uid")
     suspend fun page(uid: String): PageEntity?
 
@@ -110,6 +113,23 @@ interface SyncApplyDao {
 
     @Query("DELETE FROM template WHERE id = :id")
     suspend fun deleteTemplate(id: String)
+
+    // ---- Enlaces (Etapa 28) --------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertLink(row: com.gabi.gabnote.data.entity.LinkEntity)
+
+    @Query(
+        "UPDATE link SET \"left\" = :left, top = :top, \"right\" = :right, bottom = :bottom, type = :type, " +
+            "target = :target, updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateLink(
+        id: Long, left: Float, top: Float, right: Float, bottom: Float,
+        type: com.gabi.gabnote.data.entity.LinkType, target: String, updatedAt: Long,
+    )
+
+    @Query("DELETE FROM link WHERE id = :id")
+    suspend fun deleteLink(id: Long)
 
     /** Sus cuadernos pasan a la raíz (sin subirlo: en la nube ya apuntan a una carpeta borrada). */
     @Query("UPDATE notebook SET folderId = NULL WHERE folderId = :folderId")

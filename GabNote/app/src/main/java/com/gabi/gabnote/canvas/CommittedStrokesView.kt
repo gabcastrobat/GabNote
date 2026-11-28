@@ -33,6 +33,33 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** Etapa 28: enlaces de la hoja (zona con subrayado suave y 🔗). */
+    var links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    private val linkLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x993F51B5.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 4f
+    }
+    private val linkIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 34f; textAlign = Paint.Align.LEFT }
+
+    private fun drawLinks(canvas: Canvas, matrix: Matrix) {
+        if (links.isEmpty()) return
+        canvas.save()
+        canvas.concat(matrix)
+        for (l in links) {
+            canvas.drawLine(l.left, l.bottom + 6f, l.right, l.bottom + 6f, linkLine)
+            canvas.drawText("🔗", l.right + 4f, l.top + 30f, linkIcon)
+        }
+        canvas.restore()
+    }
+
     /** Etapa 27: alto de la hoja (la hoja continua crece). */
     var pageHeight: Float = PageSize.HEIGHT
         set(value) {
@@ -243,6 +270,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             combined.postConcat(base)
             drawPage(canvas, doc, base, preview = true)
         }
+        drawLinks(canvas, base)
         magnifier?.takeIf { it.active }?.let { drawMagnifier(canvas, it, doc) }
         if (eraserRadius > 0f) canvas.drawCircle(eraserX, eraserY, eraserRadius, eraserPaint)
     }

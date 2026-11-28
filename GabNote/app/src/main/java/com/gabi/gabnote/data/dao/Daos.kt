@@ -37,6 +37,8 @@ class NotebookSummary(
     val favorite: Boolean = false,
     /** Etapa 27: hoja continua. */
     val continuous: Boolean = false,
+    /** Etapa 28: id global (para enlazar a este cuaderno). */
+    val uid: String = "",
 )
 
 @Dao
@@ -46,7 +48,7 @@ interface NotebookDao {
             "(SELECT COUNT(*) FROM page p WHERE p.notebookId = n.id) AS pageCount, " +
             "(n.pdfFile IS NOT NULL) AS isPdf, n.createdAt, " +
             // Una carpeta que ya no existe (borrada en otro dispositivo) cuenta como raíz.
-            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite, n.continuous " +
+            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite, n.continuous, n.uid " +
             "FROM notebook n ORDER BY n.sortOrder"
     )
     fun observeSummaries(): Flow<List<NotebookSummary>>
@@ -138,6 +140,35 @@ interface NotebookDao {
 
     @Query("DELETE FROM notebook WHERE id = :id")
     suspend fun delete(id: Long)
+}
+
+/** Enlaces (Etapa 28). */
+@Dao
+interface LinkDao {
+    @Query("SELECT * FROM link WHERE pageId = :pageId ORDER BY createdAt")
+    fun observeForPage(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>>
+
+    @Query("SELECT * FROM link WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.LinkEntity?
+
+    @Query("SELECT * FROM link WHERE pageId = :pageId ORDER BY createdAt")
+    suspend fun forPage(pageId: Long): List<com.gabi.gabnote.data.entity.LinkEntity>
+
+    @Insert
+    suspend fun insert(link: com.gabi.gabnote.data.entity.LinkEntity): Long
+
+    @Query("UPDATE link SET type = :type, target = :target, updatedAt = :now WHERE id = :id")
+    suspend fun update(id: Long, type: com.gabi.gabnote.data.entity.LinkType, target: String, now: Long)
+
+    @Query("DELETE FROM link WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** Hoja (por uid) a la que lleva un enlace: su cuaderno y su id. */
+    @Query("SELECT * FROM page WHERE uid = :uid")
+    suspend fun pageByUid(uid: String): PageEntity?
+
+    @Query("SELECT * FROM notebook WHERE uid = :uid")
+    suspend fun notebookByUid(uid: String): NotebookEntity?
 }
 
 /** Plantillas propias (Etapa 26). */
@@ -482,6 +513,12 @@ interface SyncDao {
     suspend fun templatesById(ids: List<String>): List<com.gabi.gabnote.data.entity.TemplateEntity>
 
     @Query(
+        "SELECT l.*, p.uid AS pageUid, n.uid AS notebookUid FROM link l " +
+            "JOIN page p ON p.id = l.pageId JOIN notebook n ON n.id = p.notebookId WHERE l.uid IN (:uids)"
+    )
+    suspend fun linksByUid(uids: List<String>): List<LinkSyncRow>
+
+    @Query(
         "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
             "WHERE p.uid IN (:uids)"
     )
@@ -533,6 +570,9 @@ interface SyncDao {
 
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TAG', uid, 'UPSERT', :now FROM tag ORDER BY id")
     suspend fun seedTags(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LINK', uid, 'UPSERT', :now FROM link ORDER BY id")
+    suspend fun seedLinks(now: Long)
 
     // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
 
@@ -592,11 +632,15 @@ interface SyncDao {
         seedPages(now)
         seedElements(now)
         seedTags(now)
+        seedLinks(now)
     }
 }
 
 /** Cuaderno con el uid de su carpeta, para subirlo (Etapa 24). */
 class NotebookSyncRow(@Embedded val notebook: NotebookEntity, val folderUid: String?)
+
+/** Enlace con los uid de su hoja y su cuaderno, para subirlo (Etapa 28). */
+class LinkSyncRow(@Embedded val link: com.gabi.gabnote.data.entity.LinkEntity, val pageUid: String, val notebookUid: String)
 
 /** Hoja con el uid de su cuaderno, para subirla. */
 class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)

@@ -41,6 +41,16 @@ try {
     const dt = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: t, kind: 'TEMPLATE', deleted_at: 2 }] })]);
     console.log('borrar plantilla:', JSON.stringify(dt.rows[0].r), '; quedan:', (await c.query('select count(*) from template')).rows[0].count);
   }
+  if ((await c.query(`select to_regclass('public.link') t`)).rows[0].t) {
+    const pg = (await c.query('select uid, notebook_uid from page limit 1')).rows[0];
+    const l = '00000000-0000-4000-8000-000000000028';
+    const pl = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ links: [{
+      uid: l, notebook_uid: pg.notebook_uid, page_uid: pg.uid, left: 1, top: 2, right: 3, bottom: 4,
+      type: 'URL', target: 'https://example.com', created_at: 1, updated_at: 1 }] })]);
+    console.log('push enlace:', JSON.stringify(pl.rows[0].r), '; filas:', (await c.query('select count(*) from link')).rows[0].count);
+    const dl = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: l, kind: 'LINK', deleted_at: 2 }] })]);
+    console.log('borrar enlace:', JSON.stringify(dl.rows[0].r), '; quedan:', (await c.query('select count(*) from link')).rows[0].count);
+  }
   const del = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: f, kind: 'FOLDER', deleted_at: 2 }] })]);
   console.log('borrar carpeta:', JSON.stringify(del.rows[0].r), '; quedan carpetas:', (await c.query('select count(*) from folder')).rows[0].count);
 } finally {

@@ -43,13 +43,17 @@ class RemoteChanges {
     /** Etapa 26: llegó, cambió o se borró una plantilla (la hoja abierta puede necesitar redibujarse). */
     var templatesChanged = false
 
-    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged && !templatesChanged
+    /** Etapa 28: llegó, cambió o se borró un enlace. */
+    var linksChanged = false
+
+    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged && !templatesChanged && !linksChanged
 
     fun merge(other: RemoteChanges) {
         notebooks += other.notebooks
         deletedNotebooks += other.deletedNotebooks
         foldersChanged = foldersChanged || other.foldersChanged
         templatesChanged = templatesChanged || other.templatesChanged
+        linksChanged = linksChanged || other.linksChanged
         other.added.forEach { (k, v) -> added.getOrPut(k) { HashSet() } += v }
         other.removed.forEach { (k, v) -> removed.getOrPut(k) { HashSet() } += v }
     }
@@ -116,6 +120,7 @@ class SyncApplier(
                     "DELETE" -> applyDelete(body, changes)
                     "FOLDER" -> applyFolder(body)
                     "TEMPLATE" -> applyTemplate(body, changes)
+                    "LINK" -> applyLink(body, changes)
                     "NOTEBOOK" -> applyNotebook(body, changes)
                     "PAGE" -> applyPage(body, changes)
                     "ELEMENT" -> applyElement(body, changes)
@@ -158,6 +163,10 @@ class SyncApplier(
             }
             "TAG" -> dao.tag(uid)?.let { dao.deleteTag(it.id) }
             // Etapa 24: los cuadernos de una carpeta borrada quedan en la raíz.
+            "LINK" -> dao.link(uid)?.let {
+                dao.deleteLink(it.id)
+                changes.linksChanged = true
+            }
             // Etapa 26: las hojas que la usaban se ven en blanco.
             "TEMPLATE" -> dao.template(uid)?.let {
                 dao.deleteTemplate(it.id)
@@ -178,6 +187,32 @@ class SyncApplier(
         dao.deleteTape(id)
         dao.deleteText(id)
         dao.deleteElement(id)
+    }
+
+    /** Enlace (Etapa 28): espera a su hoja; si cambió, gana el updated_at más reciente. */
+    private suspend fun applyLink(b: JsonObject, changes: RemoteChanges): Boolean {
+        val l = json.decodeFromJsonElement(LinkDto.serializer(), b)
+        if (dao.tombstonedCount(listOf(l.uid, l.pageUid, l.notebookUid)) > 0) return true
+        val type = runCatching { com.gabi.gabnote.data.entity.LinkType.valueOf(l.type) }.getOrNull() ?: return true
+        val page = dao.page(l.pageUid) ?: return false // espera a su hoja
+        val local = dao.link(l.uid)
+        if (local == null) {
+            dao.insertLink(
+                com.gabi.gabnote.data.entity.LinkEntity(
+                    pageId = page.id, left = l.left, top = l.top, right = l.right, bottom = l.bottom, type = type,
+                    target = l.target, createdAt = l.createdAt, updatedAt = l.updatedAt, uid = l.uid,
+                )
+            )
+            changes.linksChanged = true
+            return true
+        }
+        val localPending = dao.pendingUpsert(SyncKind.LINK.name, l.uid) > 0
+        if (localPending && local.updatedAt >= l.updatedAt) return true
+        if (local.type != type || local.target != l.target || local.left != l.left || local.top != l.top) {
+            dao.updateLink(local.id, l.left, l.top, l.right, l.bottom, type, l.target, l.updatedAt)
+            changes.linksChanged = true
+        }
+        return true
     }
 
     /** Plantilla (Etapa 26): gana el updated_at más reciente. Su imagen baja cuando se necesita. */

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -220,13 +221,24 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
             )
         }
 
-        PageIndicator(
-            vm = vm,
-            compact = compact,
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(if (compact) 8.dp else 16.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Etapa 20a: panel de hojas.
+            Pill(onClick = {
+                if (panel == SidePanel.PAGES) {
+                    panel = SidePanel.NONE
+                } else {
+                    vm.refreshPages()
+                    panel = SidePanel.PAGES
+                }
+            }) { Text("📑", fontSize = 16.sp) }
+            Spacer(Modifier.width(8.dp))
+            PageIndicator(vm = vm, compact = compact)
+        }
 
         Pill(
             modifier = Modifier
@@ -266,10 +278,28 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                         onClose = { panel = SidePanel.NONE },
                         inSheet = true,
                     )
+                    SidePanel.PAGES -> PagesPanel(
+                        vm = vm,
+                        onGo = {
+                            vm.goToPage(it)
+                            panel = SidePanel.NONE
+                        },
+                        onClose = { panel = SidePanel.NONE },
+                        inSheet = true,
+                    )
                     SidePanel.NONE -> Unit
                 }
             }
         } else when (panel) {
+            SidePanel.PAGES -> PagesPanel(
+                vm = vm,
+                onGo = {
+                    vm.goToPage(it)
+                    panel = SidePanel.NONE
+                },
+                onClose = { panel = SidePanel.NONE },
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
             SidePanel.STICKERS -> StickersPanel(
                 vm = vm,
                 onChooseFolder = { pickFolder.launch(vm.stickerFolder) },
@@ -337,7 +367,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
     }
 }
 
-private enum class SidePanel { NONE, STICKERS, TAGS }
+private enum class SidePanel { NONE, STICKERS, TAGS, PAGES }
 
 /** Archivo temporal para la foto de la cámara, compartido con la app de cámara vía FileProvider. */
 private fun cameraFileUri(context: Context): Uri {

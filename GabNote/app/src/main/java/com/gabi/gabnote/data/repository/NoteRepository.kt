@@ -9,6 +9,12 @@ import com.gabi.gabnote.canvas.PageSize
 import com.gabi.gabnote.canvas.InkItem
 import com.gabi.gabnote.canvas.TapeItem
 import com.gabi.gabnote.canvas.TextItem
+import com.gabi.gabnote.canvas.PageItem
+import com.gabi.gabnote.canvas.StrokeCodec
+import com.gabi.gabnote.tools.PenType
+import com.gabi.gabnote.tools.Pens
+import androidx.ink.brush.Brush
+import androidx.ink.strokes.Stroke
 import com.gabi.gabnote.data.dao.TextRow
 import com.gabi.gabnote.data.entity.TextDataEntity
 import com.gabi.gabnote.data.dao.ImageRow
@@ -308,6 +314,58 @@ class NoteRepository(private val db: GabNoteDatabase) {
             }
         }
     }
+
+    /**
+     * Todos los elementos de la hoja [pageId], reconstruidos. Las filas se leen en un solo paso de
+     * la cola (después de lo pendiente de guardar); los trazos se decodifican fuera de ella.
+     */
+    suspend fun itemsForPage(pageId: Long): List<PageItem> {
+        val rows = run {
+            PageRows(
+                db.elementDao().strokesForPage(pageId),
+                db.elementDao().imagesForPage(pageId),
+                db.elementDao().tapesForPage(pageId),
+                db.elementDao().textsForPage(pageId),
+            )
+        }
+        return withContext(Dispatchers.Default) {
+            val strokes = rows.strokes.mapNotNull { row ->
+                runCatching {
+                    val pen = PenType.fromId(row.brushFamily)
+                    val brush = Brush.createWithColorIntArgb(Pens.family(pen), row.colorArgb, row.size, row.epsilon)
+                    InkItem(row.id, row.zIndex, pen, Stroke(brush, StrokeCodec.decode(row.inputs)),
+                        shape = row.type == ElementType.SHAPE)
+                }.getOrNull()
+            }
+            val images = rows.images.map { r ->
+                val d = r.data
+                ImageItem(
+                    r.id, r.zIndex, d.file, sticker = r.type == ElementType.STICKER,
+                    cx = d.centerX, cy = d.centerY, w = d.width, h = d.height, rotation = d.rotation,
+                    crop = android.graphics.RectF(d.cropLeft, d.cropTop, d.cropRight, d.cropBottom),
+                )
+            }
+            val tapes = rows.tapes.map { r ->
+                val d = r.data
+                TapeItem(r.id, r.zIndex, d.x0, d.y0, d.x1, d.y1, d.width, d.design)
+            }
+            val texts = rows.texts.map { r ->
+                val d = r.data
+                TextItem(r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation, d.width, d.height)
+            }
+            strokes + images + tapes + texts
+        }
+    }
+
+    private class PageRows(
+        val strokes: List<StrokeRow>,
+        val images: List<ImageRow>,
+        val tapes: List<TapeRow>,
+        val texts: List<TextRow>,
+    )
+
+    /** Ids de todas las hojas (para borrar miniaturas de hojas que ya no existen). */
+    suspend fun allPageIds(): Set<Long> = run { db.pageDao().allIds().toHashSet() }
 
     // ---- Fotos, stickers y cintas -------------------------------------------------------------
 

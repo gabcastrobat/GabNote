@@ -161,6 +161,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loaded.clear()
         pdf?.close()
         pdf = null
+        thumbnails.releasePdf()
         viewModelScope.launch {
             repository.prepareIds()
             val notebook = repository.notebook(id)
@@ -190,6 +191,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loaded.clear()
         pdf?.close()
         pdf = null
+        thumbnails.releasePdf()
         pdfDownloading = false
     }
 
@@ -220,6 +222,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---- Panel de hojas (Etapa 20a) -----------------------------------------------------------
+
+    val thumbnails = (app as GabNoteApp).thumbnails
+
+    /** Copia del PDF del cuaderno (para dibujar las miniaturas de sus hojas), o null. */
+    val pdfFile: String? get() = pdfFileName
+
+    /** Lleva a la hoja [index] (desde el panel de hojas). */
+    fun goToPage(index: Int) {
+        if (!busy && index in pages.indices && index != pageIndex) showPage(index)
+    }
+
+    /**
+     * Al abrir el panel: relee las hojas para tener su updatedAt al día (dibujar lo sube en la
+     * base, no en esta lista). La lectura va después de lo pendiente de guardar.
+     */
+    fun refreshPages() {
+        val id = notebookId ?: return
+        viewModelScope.launch { reloadPages(id) }
+    }
+
+    /** Elementos de la hoja si ya está abierta (más rápido que leerlos de la base), o null. */
+    fun itemsInMemory(pageId: Long): List<PageItem>? = loaded[pageId]?.items?.toList()
 
     /** Dedo a la derecha: hoja anterior. */
     fun previousPage() {
@@ -253,7 +279,6 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
     // ---- Cambios de otro dispositivo (Etapa 18) ------------------------------------------------
 
     /**
@@ -288,43 +313,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (index >= 0) pageIndex = index
     }
 
-    private suspend fun loadItems(pageId: Long): List<PageItem> {
-        run {
-            val page = pageId
-            val rows = repository.strokesForPage(page)
-            val imageRows = repository.imagesForPage(page)
-            val tapeRows = repository.tapesForPage(page)
-            val textRows = repository.textsForPage(page)
-            // Reconstruir los trazos (decodificar y calcular su forma) fuera del hilo principal.
-            val strokes = withContext(Dispatchers.Default) {
-                rows.mapNotNull { row ->
-                    runCatching {
-                        val pen = PenType.fromId(row.brushFamily)
-                        val brush = Brush.createWithColorIntArgb(Pens.family(pen), row.colorArgb, row.size, row.epsilon)
-                        InkItem(row.id, row.zIndex, pen, Stroke(brush, StrokeCodec.decode(row.inputs)),
-                            shape = row.type == com.gabi.gabnote.data.entity.ElementType.SHAPE)
-                    }.getOrNull()
-                }
-            }
-            val images = imageRows.map { r ->
-                val d = r.data
-                ImageItem(
-                    r.id, r.zIndex, d.file, sticker = r.type == ElementType.STICKER,
-                    cx = d.centerX, cy = d.centerY, w = d.width, h = d.height, rotation = d.rotation,
-                    crop = RectF(d.cropLeft, d.cropTop, d.cropRight, d.cropBottom),
-                )
-            }
-            val tapes = tapeRows.map { r ->
-                val d = r.data
-                TapeItem(r.id, r.zIndex, d.x0, d.y0, d.x1, d.y1, d.width, d.design)
-            }
-            val texts = textRows.map { r ->
-                val d = r.data
-                TextItem(r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation, d.width, d.height)
-            }
-            return strokes + images + tapes + texts
-        }
-    }
+    /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
+    private suspend fun loadItems(pageId: Long): List<PageItem> = repository.itemsForPage(pageId)
 
     // ---- Exportar PDF (Etapa 15) ---------------------------------------------------------------
 

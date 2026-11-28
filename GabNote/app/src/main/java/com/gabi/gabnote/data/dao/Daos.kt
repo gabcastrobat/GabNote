@@ -142,6 +142,9 @@ interface PageDao {
 
     @Query("UPDATE page SET updatedAt = :now WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
+
+    @Query("SELECT id FROM page")
+    suspend fun allIds(): List<Long>
 }
 
 /** Un trazo leído de la base: columnas de element + stroke_data. */

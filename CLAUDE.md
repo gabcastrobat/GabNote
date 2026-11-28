@@ -43,6 +43,9 @@ App Android personal de cuadernos para notas a mano, inspirada en StarNote
 ## Modelo de datos
 Cuaderno → Hoja → Elemento (trazo, imagen, forma, sticker, cinta, texto).
 
+## Etapas
+Las etapas están en ROADMAP.md. Marca cada una como hecha cuando la confirme.
+
 ## Cierre de cada etapa
 1. El proyecto compila sin errores.
 2. Dame el comando de adb para instalarlo.

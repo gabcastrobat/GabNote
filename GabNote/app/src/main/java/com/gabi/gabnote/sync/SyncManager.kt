@@ -15,6 +15,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.gabi.gabnote.GabNoteApp
 import com.gabi.gabnote.data.db.GabNoteDatabase
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +25,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
@@ -42,6 +42,7 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
     val auth = NeonAuth(http, SessionStore(context))
     private val remote: RemoteStore = NeonRemoteStore(auth, http)
     val engine = SyncEngine(db, remote, prefs)
+    val files = FileSync(context, db, remote)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var ticker: Job? = null
@@ -58,14 +59,28 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
     fun start() {
         if (!SyncConfig.enabled) return
         // Debounce: cada cambio local suma al outbox; se sube unos segundos después del último.
+        // Solo cuando la cola crece: cuando baja es porque se está subiendo, y reprogramar
+        // cancelaría la subida en curso.
         scope.launch {
-            engine.outboxCount.distinctUntilChanged().drop(1).collect { count ->
-                if (count > 0) requestPush(delaySeconds = DEBOUNCE_SECONDS)
+            var last = -1
+            engine.outboxCount.distinctUntilChanged().collect { count ->
+                if (last in 0 until count) requestPush(delaySeconds = DEBOUNCE_SECONDS)
+                last = count
             }
         }
+        // Archivos nuevos (Etapa 17): se suben aparte, los PDF solo con WiFi.
+        scope.launch {
+            var last = -1
+            db.syncDao().observeFileCount().distinctUntilChanged().collect { count ->
+                if (last in 0 until count) requestFileUpload(delaySeconds = DEBOUNCE_SECONDS)
+                last = count
+            }
+        }
+        auth.session.value?.let { s -> scope.launch { engine.bootstrapFilesIfNeeded(s.userId) } }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 requestPush()
+                requestFileUpload()
                 startTicker()
             }
 
@@ -82,8 +97,18 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
         val session = auth.session.value ?: return
         prefs.signInPrompted = true
         engine.bootstrapIfNeeded(session.userId)
+        engine.bootstrapFilesIfNeeded(session.userId)
         schedulePeriodic()
         requestPush()
+        requestFileUpload()
+    }
+
+    /**
+     * Después de una bajada exitosa (Etapa 18) es el único momento en que, con sesión, se
+     * borran copias de archivos que ya nadie usa.
+     */
+    fun onPullSucceeded() {
+        (context.applicationContext as GabNoteApp).repository.cleanUpMedia(context)
     }
 
     fun signOut() {
@@ -91,11 +116,37 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
         engine.stopBootstrap()
         WorkManager.getInstance(context).cancelUniqueWork(PUSH_WORK)
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(FILES_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork(PDF_WORK)
     }
 
     fun setPaused(paused: Boolean) {
         engine.setPaused(paused)
-        if (!paused) requestPush()
+        if (!paused) {
+            requestPush()
+            requestFileUpload()
+        }
+    }
+
+    /** Sube los archivos pendientes: imágenes y miniaturas con cualquier red, PDF solo con WiFi. */
+    fun requestFileUpload(delaySeconds: Long = 0) {
+        if (!SyncConfig.enabled || auth.session.value == null || engine.paused.value) return
+        val wm = WorkManager.getInstance(context)
+        for ((name, pdf) in listOf(FILES_WORK to false, PDF_WORK to true)) {
+            val request = OneTimeWorkRequestBuilder<FileUploadWorker>()
+                .setInputData(workDataOf("pdf" to pdf))
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(if (pdf) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                        .build()
+                )
+                .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            // KEEP: si ya hay una subida corriendo (un PDF grande, por ejemplo) no se interrumpe;
+            // esa subida sigue hasta vaciar la cola, incluidos los archivos que lleguen mientras.
+            wm.enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request)
+        }
     }
 
     /** Programa una subida (reemplaza la que estaba esperando: así funciona el debounce). */
@@ -136,6 +187,8 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
         const val TAG = "GabNoteSync"
         const val PUSH_WORK = "sync-push"
         const val PERIODIC_WORK = "sync-push-periodic"
+        const val FILES_WORK = "sync-files"
+        const val PDF_WORK = "sync-files-pdf"
         const val DEBOUNCE_SECONDS = 4L
         const val TICK_MS = 30_000L
     }
@@ -148,6 +201,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (sync.session.value == null) return Result.success()
         return try {
             sync.engine.pushAll()
+            // El Worker periódico también revisa si quedaron archivos por subir.
+            sync.requestFileUpload()
             Result.success()
         } catch (e: RemoteException.SignedOut) {
             Log.w(SyncManager.TAG, "La sesión venció: modo local hasta volver a entrar")

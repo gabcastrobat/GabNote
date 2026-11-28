@@ -16,7 +16,9 @@ class GabNoteApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Copias de imágenes y miniaturas que ya no usa nadie (p. ej. de un cuaderno borrado).
-        repository.cleanUpMedia(this)
+        // Con sesión (Etapa 17) esto solo pasa después de una bajada exitosa: otro dispositivo
+        // puede haber agregado algo que use esos archivos.
+        if (sync.session.value == null) repository.cleanUpMedia(this)
         sync.start()
     }
 }

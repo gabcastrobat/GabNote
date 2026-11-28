@@ -39,6 +39,14 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** El PDF del cuaderno no está en este dispositivo y está bajando (Etapa 17). */
+    var pdfDownloading = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     /** PDF del cuaderno (si es un cuaderno PDF): sus páginas van de fondo, bajo todo lo demás. */
     var pdf: PdfBackground? = null
         set(value) {
@@ -88,8 +96,12 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
      * borra ni se selecciona.
      */
     private fun drawPdf(canvas: Canvas, matrix: Matrix, sharp: Boolean) {
-        val doc = pdf ?: return
         val index = pdfPage ?: return
+        val doc = pdf
+        if (doc == null) {
+            if (pdfDownloading) drawPdfPlaceholder(canvas, matrix)
+            return
+        }
         if (!doc.pageRect(index, pdfRect)) return
         pdfDst.set(pdfRect)
         matrix.mapRect(pdfDst)
@@ -147,6 +159,20 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val placeholder = Paint().apply { color = 0xFFEDEFF3.toInt() }
+    private val placeholderText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF8A90A0.toInt()
+        textAlign = Paint.Align.CENTER
+        textSize = PageSize.WIDTH / 30f
+    }
+
+    /** Hoja de PDF cuyo archivo todavía baja: gris con un aviso, en lugar de la página. */
+    private fun drawPdfPlaceholder(canvas: Canvas, matrix: Matrix) {
+        canvas.save()
+        canvas.concat(matrix)
+        canvas.drawRect(0f, 0f, PageSize.WIDTH, PageSize.HEIGHT, placeholder)
+        canvas.drawText("Descargando PDF… (necesita WiFi)", PageSize.WIDTH / 2, PageSize.HEIGHT / 2, placeholderText)
+        canvas.restore()
+    }
     private val srcRect = Rect()
     private val dstRect = RectF()
 
@@ -234,7 +260,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         val bmp = media.get(item.file)
         if (bmp == null) {
             // Mientras carga: un recuadro gris (los stickers, nada).
-            if (!item.sticker) canvas.drawRect(dstRect, placeholder)
+            if (!item.sticker || media.isDownloading(item.file)) canvas.drawRect(dstRect, placeholder)
         } else {
             srcRect.set(
                 (item.crop.left * bmp.width).toInt(),

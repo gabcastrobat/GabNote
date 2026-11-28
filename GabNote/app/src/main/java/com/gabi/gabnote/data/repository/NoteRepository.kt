@@ -31,6 +31,8 @@ import com.gabi.gabnote.data.entity.SyncKind
 import com.gabi.gabnote.data.entity.SyncOp
 import com.gabi.gabnote.data.entity.SyncOutboxEntity
 import com.gabi.gabnote.data.entity.TombstoneEntity
+import com.gabi.gabnote.data.entity.FileOutboxEntity
+import com.gabi.gabnote.sync.FileKind
 import com.gabi.gabnote.tools.PageTemplate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +99,12 @@ class NoteRepository(private val db: GabNoteDatabase) {
         db.syncDao().insertOutbox(uids.map { SyncOutboxEntity(kind = kind, uid = it, op = SyncOp.DELETE, createdAt = now) })
     }
 
+    /** Archivos que hay que subir (Etapa 17); dentro de la transacción de la fila que los usa. */
+    private suspend fun recordFiles(kind: FileKind, names: List<String>, now: Long) {
+        if (names.isEmpty()) return
+        db.syncDao().insertFiles(names.distinct().map { FileOutboxEntity(kind, it, now) })
+    }
+
     // ---- Ids de elementos: únicos en toda la base ---------------------------------------------
 
     private val nextElementId = AtomicLong(-1)
@@ -154,6 +162,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
             db.pageDao().insertAll(pages)
             recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
             recordUpserts(SyncKind.PAGE, pages.map { it.uid }, now)
+            recordFiles(FileKind.PDF, listOf(file), now)
             id
         }
     }
@@ -175,7 +184,10 @@ class NoteRepository(private val db: GabNoteDatabase) {
             db.notebookDao().deleteWithContent(id)
             // Una sola lápida: borrar el cuaderno borra todo lo que tiene (y gana sobre ediciones dentro).
             recordDeletes(SyncKind.NOTEBOOK, listOf(notebook.uid), System.currentTimeMillis())
-            pdf != null && db.notebookDao().countUsingPdf(pdf) == 0
+            val unused = pdf != null && db.notebookDao().countUsingPdf(pdf) == 0
+            // Si nadie más lo usa, ya no hace falta subirlo.
+            if (pdf != null && unused) db.syncDao().deleteFile(FileKind.PDF, pdf)
+            unused
         }
         // La copia del PDF ya no la usa nadie (con nombre por hash, otro cuaderno podría compartirla).
         if (pdf != null && pdfUnused) PdfFiles.file(context, pdf).delete()
@@ -292,6 +304,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 db.notebookDao().touch(notebookId, now)
                 recordDeletes(SyncKind.ELEMENT, removedUids, now)
                 recordUpserts(SyncKind.ELEMENT, elements.map { it.uid }, now)
+                recordFiles(FileKind.MEDIA, images.map { it.file }, now)
             }
         }
     }
@@ -306,12 +319,23 @@ class NoteRepository(private val db: GabNoteDatabase) {
     suspend fun importImage(context: Context, uri: Uri): MediaFiles.Imported =
         withContext(Dispatchers.IO) { MediaFiles.import(context, uri) }
 
-    /** Al abrir la app (sin nada que deshacer todavía): borra copias que ya nadie usa. */
+    /**
+     * Borra copias que ya nadie usa. Desde la Etapa 17 nunca borra un archivo pendiente de subir
+     * ni uno con menos de 7 días (el deshacer o el otro dispositivo todavía pueden necesitarlo).
+     * Con sesión solo se llama después de una bajada exitosa; sin sesión, al abrir la app.
+     */
     fun cleanUpMedia(context: Context) = enqueue {
         val images = db.elementDao().allImageFiles().toSet()
         val thumbs = db.tagDao().allThumbFiles().toSet()
-        MediaFiles.cleanUp(context, images, thumbs)
-        PdfFiles.cleanUp(context, db.notebookDao().allPdfFiles().toSet())
+        val pending = db.syncDao().allPendingFileNames().toSet()
+        val cutoff = System.currentTimeMillis() - MIN_FILE_AGE_MS
+        MediaFiles.cleanUp(context, images + pending, thumbs + pending, cutoff)
+        PdfFiles.cleanUp(context, db.notebookDao().allPdfFiles().toSet() + pending, cutoff)
+    }
+
+    companion object {
+        /** Un archivo sin usar se borra solo si tiene al menos esta edad. */
+        const val MIN_FILE_AGE_MS = 7L * 24 * 60 * 60 * 1000
     }
 
     // ---- Etiquetas ----------------------------------------------------------------------------
@@ -321,7 +345,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
     suspend fun addTag(tag: TagEntity): Long = run {
         db.withTransaction {
             val id = db.tagDao().insert(tag)
-            recordUpserts(SyncKind.TAG, listOf(tag.uid), System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            recordUpserts(SyncKind.TAG, listOf(tag.uid), now)
+            recordFiles(FileKind.TAGS, listOfNotNull(tag.thumbFile), now)
             id
         }
     }

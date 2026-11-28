@@ -155,6 +155,18 @@ class Migration4To5Test {
         }
     }
 
+    /** v5 → v6 (Etapa 17): solo aparece file_outbox, vacía; lo demás no cambia. */
+    @Test
+    fun migra_5_a_6() {
+        helper.createDatabase(dbFile.path, 4).use { seedV4(it) }
+        helper.runMigrationsAndValidate(dbFile.path, 5, true, MIGRATION_4_5).close()
+        val db = helper.runMigrationsAndValidate(dbFile.path, 6, true)
+        assertEquals(0L, db.longs("SELECT COUNT(*) FROM file_outbox").single())
+        assertEquals(7L, db.longs("SELECT COUNT(*) FROM element").single())
+        assertEquals(listOf(11L, 12L, 10L), db.longs("SELECT id FROM page WHERE notebookId = 1 ORDER BY position"))
+        db.close()
+    }
+
     /**
      * Misma migración sobre una copia real de la tablet, si se dejó en la caché como real-v4.db
      * (no se guarda en el repo). Si no está, la prueba se salta.

@@ -29,6 +29,11 @@ class SyncPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getInt("bootstrapTotal", 0)
         set(v) = prefs.edit().putInt("bootstrapTotal", v).apply()
 
+    /** Usuario para el que ya se anotaron los archivos existentes (Etapa 17). */
+    var filesBootstrappedUser: String?
+        get() = prefs.getString("filesBootstrappedUser", null)
+        set(v) = prefs.edit().putString("filesBootstrappedUser", v).apply()
+
     /** La persona pausó la subida. */
     var paused: Boolean
         get() = prefs.getBoolean("paused", false)
@@ -70,6 +75,16 @@ class SyncEngine(
         prefs.bootstrappedUser = userId
         prefs.bootstrapTotal = total
         _bootstrapTotal.value = total
+    }
+
+    /**
+     * Los archivos que ya existían (fotos, stickers, miniaturas, PDF) entran a la cola de subida
+     * una vez por cuenta. Los nuevos se anotan solos al crearse.
+     */
+    suspend fun bootstrapFilesIfNeeded(userId: String) {
+        if (prefs.filesBootstrappedUser == userId) return
+        db.syncDao().seedAllFiles(System.currentTimeMillis())
+        prefs.filesBootstrappedUser = userId
     }
 
     fun setPaused(value: Boolean) {

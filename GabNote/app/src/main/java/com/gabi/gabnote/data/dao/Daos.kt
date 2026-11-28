@@ -18,6 +18,8 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
 import com.gabi.gabnote.data.entity.SyncKind
 import com.gabi.gabnote.data.entity.SyncOutboxEntity
 import com.gabi.gabnote.data.entity.TombstoneEntity
+import com.gabi.gabnote.data.entity.FileOutboxEntity
+import com.gabi.gabnote.sync.FileKind
 import kotlinx.coroutines.flow.Flow
 
 /** Un cuaderno para la lista de inicio, con su cantidad de hojas. */
@@ -373,6 +375,50 @@ interface SyncDao {
 
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TAG', uid, 'UPSERT', :now FROM tag ORDER BY id")
     suspend fun seedTags(now: Long)
+
+    // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFiles(rows: List<FileOutboxEntity>)
+
+    @Query("SELECT * FROM file_outbox WHERE kind IN (:kinds) ORDER BY createdAt LIMIT :limit")
+    suspend fun pendingFiles(kinds: List<FileKind>, limit: Int): List<FileOutboxEntity>
+
+    @Query("DELETE FROM file_outbox WHERE kind = :kind AND name = :name")
+    suspend fun deleteFile(kind: FileKind, name: String)
+
+    @Query("SELECT COUNT(*) FROM file_outbox WHERE kind IN (:kinds)")
+    suspend fun fileCount(kinds: List<FileKind>): Int
+
+    @Query("SELECT COUNT(*) FROM file_outbox")
+    fun observeFileCount(): Flow<Int>
+
+    @Query("SELECT name FROM file_outbox")
+    suspend fun allPendingFileNames(): List<String>
+
+    /** ¿Alguna fila usa todavía este archivo? */
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM image_data WHERE file = :name) + " +
+            "(SELECT COUNT(*) FROM tag WHERE thumbFile = :name) + " +
+            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name)"
+    )
+    suspend fun fileReferences(name: String): Int
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'MEDIA', file, :now FROM image_data")
+    suspend fun seedMediaFiles(now: Long)
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TAGS', thumbFile, :now FROM tag WHERE thumbFile IS NOT NULL")
+    suspend fun seedTagFiles(now: Long)
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'PDF', pdfFile, :now FROM notebook WHERE pdfFile IS NOT NULL")
+    suspend fun seedPdfFiles(now: Long)
+
+    @Transaction
+    suspend fun seedAllFiles(now: Long) {
+        seedMediaFiles(now)
+        seedTagFiles(now)
+        seedPdfFiles(now)
+    }
 
     @Transaction
     suspend fun seedAll(now: Long) {

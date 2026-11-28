@@ -127,6 +127,13 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             committed.pdf = value
         }
 
+    /** El PDF del cuaderno está bajando: sus hojas se ven grises con un aviso (Etapa 17). */
+    var pdfDownloading: Boolean
+        get() = committed.pdfDownloading
+        set(value) {
+            committed.pdfDownloading = value
+        }
+
     /** Página del PDF de la hoja actual (null si no tiene) y las de las hojas vecinas. */
     fun setPdfPage(page: Int?, neighbours: List<Int>) = committed.setPdfPage(page, neighbours)
 

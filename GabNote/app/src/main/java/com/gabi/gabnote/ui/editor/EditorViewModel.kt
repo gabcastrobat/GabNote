@@ -88,6 +88,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var pdf by mutableStateOf<PdfBackground?>(null)
         private set
 
+    /** El PDF del cuaderno no está en este dispositivo y se está bajando (Etapa 17). */
+    var pdfDownloading by mutableStateOf(false)
+        private set
+
+    /** Se guarda aquí: FileFetcher solo tiene una referencia débil. */
+    private val pdfArrival: (com.gabi.gabnote.sync.FileKind, String) -> Unit = { kind, name ->
+        if (kind == com.gabi.gabnote.sync.FileKind.PDF && name == pdfFileName && pdf == null && notebookId != null) {
+            pdfDownloading = false
+            pdf = PdfBackground(PdfFiles.file(getApplication(), name))
+        }
+    }
+
+    init {
+        com.gabi.gabnote.sync.FileFetcher.addListener(pdfArrival)
+    }
+
     /** Copia del PDF del cuaderno (en filesDir/pdf), o null. */
     private var pdfFileName: String? = null
 
@@ -112,7 +128,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val notebook = repository.notebook(id)
             notebookTitle = notebook?.title.orEmpty()
             pdfFileName = notebook?.pdfFile
-            notebook?.pdfFile?.let { pdf = PdfBackground(PdfFiles.file(getApplication(), it)) }
+            pdfDownloading = false
+            notebook?.pdfFile?.let { name ->
+                val file = PdfFiles.file(getApplication(), name)
+                if (file.exists()) {
+                    pdf = PdfBackground(file)
+                } else {
+                    // Descarga perezosa: el PDF baja al abrir el cuaderno, solo con WiFi.
+                    pdfDownloading = true
+                    com.gabi.gabnote.sync.FileFetcher.need(getApplication(), com.gabi.gabnote.sync.FileKind.PDF, name)
+                }
+            }
             pages = repository.pagesOf(id)
             showPage(0)
         }
@@ -126,6 +152,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loaded.clear()
         pdf?.close()
         pdf = null
+        pdfDownloading = false
     }
 
     override fun onCleared() {

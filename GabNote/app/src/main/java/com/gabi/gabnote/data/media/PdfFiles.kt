@@ -100,7 +100,7 @@ object PdfFiles {
     internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     /** Borra las copias que ya no usa ningún cuaderno. */
-    fun cleanUp(context: Context, used: Set<String>) {
-        dir(context).listFiles()?.forEach { if (it.name !in used) it.delete() }
+    fun cleanUp(context: Context, used: Set<String>, olderThan: Long) {
+        MediaFiles.cleanDir(dir(context), used, olderThan)
     }
 }

@@ -252,6 +252,17 @@ data class SyncOutboxEntity(
     val createdAt: Long,
 )
 
+/**
+ * Archivo pendiente de subir (Etapa 17): foto o sticker (MEDIA), miniatura de etiqueta (TAGS) o
+ * PDF. Se anota en la misma transacción que la fila que lo usa; sale al confirmarse la subida.
+ */
+@Entity(tableName = "file_outbox", primaryKeys = ["kind", "name"])
+data class FileOutboxEntity(
+    val kind: com.gabi.gabnote.sync.FileKind,
+    val name: String,
+    val createdAt: Long,
+)
+
 /** Lápida: algo que se borró en este dispositivo. Borrar un cuaderno basta para todo su contenido. */
 @Entity(tableName = "tombstone")
 data class TombstoneEntity(

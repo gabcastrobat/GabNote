@@ -126,6 +126,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 canvas.magnifierZoom = vm.magnifierZoom
                 canvas.template = vm.currentTemplate
                 canvas.pdf = vm.pdf
+                canvas.pdfDownloading = vm.pdfDownloading
                 canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)
                 if (canvas.document !== vm.document) {
                     canvas.document = vm.document

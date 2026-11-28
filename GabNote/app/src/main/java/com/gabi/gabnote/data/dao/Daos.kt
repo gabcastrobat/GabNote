@@ -35,6 +35,8 @@ class NotebookSummary(
     /** Etapa 24: carpeta (null = raíz) y estrella. */
     val folderId: Long? = null,
     val favorite: Boolean = false,
+    /** Etapa 27: hoja continua. */
+    val continuous: Boolean = false,
 )
 
 @Dao
@@ -44,7 +46,7 @@ interface NotebookDao {
             "(SELECT COUNT(*) FROM page p WHERE p.notebookId = n.id) AS pageCount, " +
             "(n.pdfFile IS NOT NULL) AS isPdf, n.createdAt, " +
             // Una carpeta que ya no existe (borrada en otro dispositivo) cuenta como raíz.
-            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite " +
+            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite, n.continuous " +
             "FROM notebook n ORDER BY n.sortOrder"
     )
     fun observeSummaries(): Flow<List<NotebookSummary>>
@@ -81,6 +83,9 @@ interface NotebookDao {
 
     @Query("UPDATE notebook SET favorite = :favorite, updatedAt = :now WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
+
+    @Query("UPDATE notebook SET continuous = :continuous, updatedAt = :now WHERE id = :id")
+    suspend fun setContinuous(id: Long, continuous: Boolean, now: Long)
 
     @Query("SELECT id FROM notebook WHERE folderId = :folderId")
     suspend fun idsInFolder(folderId: Long): List<Long>
@@ -197,6 +202,10 @@ interface PageDao {
 
     @Insert
     suspend fun insertAll(pages: List<PageEntity>)
+
+    /** Etapa 27: la hoja continua creció. */
+    @Query("UPDATE page SET heightPt = :height, updatedAt = :now WHERE id = :id")
+    suspend fun setHeight(id: Long, height: Float, now: Long)
 
     @Query("UPDATE page SET templateId = :templateId, updatedAt = :now WHERE id = :id")
     suspend fun setTemplate(id: Long, templateId: String, now: Long)

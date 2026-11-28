@@ -88,6 +88,14 @@ class FileSync(
             FileKind.TEMPLATES -> MediaFiles.templatesDir(context)
         }
 
+        /**
+         * Qué sube cada trabajo: el de WiFi, los PDF; el otro, todo lo demás (fotos, miniaturas de
+         * etiquetas y, desde la Etapa 26, las imágenes de las plantillas). Cada tipo nuevo de
+         * archivo tiene que estar en uno de los dos.
+         */
+        fun uploadKinds(pdf: Boolean): List<FileKind> =
+            if (pdf) listOf(FileKind.PDF) else FileKind.entries.filter { it != FileKind.PDF }
+
         /** Imágenes y miniaturas con cualquier red; PDF solo con WiFi. */
         fun networkFor(kind: FileKind): NetworkType =
             if (kind == FileKind.PDF) NetworkType.UNMETERED else NetworkType.CONNECTED
@@ -172,7 +180,7 @@ class FileUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val sync = (applicationContext as GabNoteApp).sync
         if (sync.session.value == null || sync.engine.paused.value) return Result.success()
-        val kinds = if (inputData.getBoolean("pdf", false)) listOf(FileKind.PDF) else listOf(FileKind.MEDIA, FileKind.TAGS)
+        val kinds = FileSync.uploadKinds(pdf = inputData.getBoolean("pdf", false))
         return try {
             sync.files.uploadPending(kinds)
             Result.success()

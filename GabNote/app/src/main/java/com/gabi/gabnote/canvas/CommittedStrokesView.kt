@@ -33,6 +33,14 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** Etapa 27: alto de la hoja (la hoja continua crece). */
+    var pageHeight: Float = PageSize.HEIGHT
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     /** Etapa 26: imagen de la plantilla propia de la hoja (encima del papel, debajo de todo lo demás). */
     var templateImage: android.graphics.Bitmap? = null
         set(value) {
@@ -223,12 +231,12 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     override fun onDraw(canvas: Canvas) {
         val base = frozen ?: viewport.pageToScreen
         // El papel: blanco dentro de la hoja; fuera queda el fondo gris del lienzo.
-        pageScreenRect.set(PageSize.rect)
+        pageScreenRect.set(0f, 0f, PageSize.WIDTH, pageHeight)
         base.mapRect(pageScreenRect)
         canvas.drawRect(pageScreenRect, paperPaint)
         drawPdf(canvas, base, sharp = frozen == null)
-        templateRenderer.draw(canvas, template, base, width, height)
-        templateImage?.let { templateRenderer.drawImage(canvas, it, base) }
+        templateRenderer.draw(canvas, template, base, width, height, pageHeight)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, base, pageHeight) }
         val doc = document
         if (doc != null) {
             combined.set(selectionTransform)
@@ -241,7 +249,13 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
 
     /** Dibuja todas las capas de la hoja con la matriz [base] (pantalla o ventana de la lupa). */
     fun drawPage(canvas: Canvas, doc: PageDocument, base: Matrix, preview: Boolean = false) {
-        val items = doc.items
+        // Etapa 27: solo lo que está a la vista (en una hoja continua puede haber mucho más abajo).
+        canvas.getClipBounds(clipScreen)
+        visiblePage.set(clipScreen)
+        base.invert(baseInverse)
+        baseInverse.mapRect(visiblePage)
+        visiblePage.inset(-CULL_MARGIN, -CULL_MARGIN)
+        val items = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
         fun matrixOf(item: PageItem) = if (preview && item.id in movingIds) combined else base
         for (item in items) if (item is ImageItem) drawImage(canvas, item, matrixOf(item))
         // Sobre una página PDF el resaltador se mezcla "multiplicando": tiñe el papel pero el
@@ -258,6 +272,17 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             Tapes.draw(canvas, item, covered = item.id !in revealedTapes)
             canvas.restore()
         }
+    }
+
+    private val clipScreen = Rect()
+    private val visiblePage = RectF()
+    private val baseInverse = Matrix()
+
+    private fun isVisible(item: PageItem): Boolean = when (item) {
+        is InkItem -> item.bounds?.let {
+            it.xMax >= visiblePage.left && it.xMin <= visiblePage.right && it.yMax >= visiblePage.top && it.yMin <= visiblePage.bottom
+        } ?: false
+        else -> item.boundsRect()?.let { RectF.intersects(it, visiblePage) } ?: true
     }
 
     private fun drawImage(canvas: Canvas, item: ImageItem, matrix: Matrix) {
@@ -321,10 +346,15 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.clipRect(w)
         canvas.drawColor(Color.WHITE)
         drawPdf(canvas, lens.pageToWindow, sharp = false)
-        templateRenderer.draw(canvas, template, lens.pageToWindow, width, height)
-        templateImage?.let { templateRenderer.drawImage(canvas, it, lens.pageToWindow) }
+        templateRenderer.draw(canvas, template, lens.pageToWindow, width, height, pageHeight)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, lens.pageToWindow, pageHeight) }
         if (doc != null) drawPage(canvas, doc, lens.pageToWindow)
         canvas.restore()
         canvas.drawRoundRect(w, radius, radius, lensBorder)
+    }
+
+    private companion object {
+        /** Margen (unidades de la hoja) para no cortar el borde de lo que asoma. */
+        const val CULL_MARGIN = 40f
     }
 }

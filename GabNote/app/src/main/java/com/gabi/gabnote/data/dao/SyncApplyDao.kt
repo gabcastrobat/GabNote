@@ -75,12 +75,12 @@ interface SyncApplyDao {
 
     @Query(
         "UPDATE notebook SET title = :title, coverColor = :coverColor, sortOrder = :sortOrder, " +
-            "pdfFile = :pdfFile, folderId = :folderId, favorite = :favorite, " +
+            "pdfFile = :pdfFile, folderId = :folderId, favorite = :favorite, continuous = :continuous, " +
             "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
     )
     suspend fun updateNotebook(
         id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, folderId: Long?,
-        favorite: Boolean, updatedAt: Long,
+        favorite: Boolean, continuous: Boolean, updatedAt: Long,
     )
 
     // ---- Carpetas (Etapa 24) -------------------------------------------------------------------

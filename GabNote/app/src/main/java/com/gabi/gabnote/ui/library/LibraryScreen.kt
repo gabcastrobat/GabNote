@@ -76,6 +76,8 @@ private class NotebookActions(
     /** Etapa 24. */
     val move: () -> Unit,
     val toggleFavorite: () -> Unit,
+    /** Etapa 27. */
+    val toggleContinuous: () -> Unit = {},
 )
 
 /**
@@ -137,6 +139,7 @@ fun LibraryScreen(
         delete = { deleting = nb },
         move = { moving = nb },
         toggleFavorite = { vm.setFavorite(nb.id, !nb.favorite) },
+        toggleContinuous = { vm.setContinuous(nb.id, !nb.continuous) },
     )
     val pickPdfAction = {
         runCatching { pickPdf.launch(arrayOf("application/pdf")) }
@@ -269,9 +272,9 @@ fun LibraryScreen(
             importing = vm.importingTemplate,
             onImport = vm::importTemplates,
             onDismiss = { creating = false },
-            onCreate = { title, templateId ->
+            onCreate = { title, templateId, continuous ->
                 creating = false
-                vm.create(title, templateId, onOpen)
+                vm.create(title, templateId, onOpen, continuous)
             },
         )
     }
@@ -389,13 +392,18 @@ private fun NewFolderCard(onClick: () -> Unit) {
 
 /** Menú de un cuaderno: renombrar, mover, estrella y borrar. */
 @Composable
-private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActions, onDismiss: () -> Unit) {
+private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActions, onDismiss: () -> Unit, continuous: Boolean = false) {
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         DropdownMenuItem(text = { Text("Renombrar") }, onClick = { onDismiss(); actions.rename() })
         DropdownMenuItem(text = { Text("Mover a carpeta…") }, onClick = { onDismiss(); actions.move() })
         DropdownMenuItem(
             text = { Text(if (favorite) "☆ Quitar de favoritos" else "⭐ Agregar a favoritos") },
             onClick = { onDismiss(); actions.toggleFavorite() },
+        )
+        // Etapa 27.
+        DropdownMenuItem(
+            text = { Text(if (continuous) "📄 Cambiar a hojas normales" else "📜 Cambiar a hoja continua") },
+            onClick = { onDismiss(); actions.toggleContinuous() },
         )
         DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { onDismiss(); actions.delete() })
     }
@@ -511,7 +519,7 @@ private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
                         .clickable { menuOpen = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-                NotebookMenu(menuOpen, notebook.favorite, actions) { menuOpen = false }
+                NotebookMenu(menuOpen, notebook.favorite, actions, onDismiss = { menuOpen = false }, continuous = notebook.continuous)
             }
         }
     }
@@ -525,9 +533,11 @@ private fun CreateDialog(
     importing: Boolean,
     onImport: (android.net.Uri, (com.gabi.gabnote.data.entity.TemplateEntity) -> Unit) -> Unit,
     onDismiss: () -> Unit,
-    onCreate: (String, String) -> Unit,
+    onCreate: (String, String, Boolean) -> Unit,
 ) {
     var title by remember { mutableStateOf(defaultTitle) }
+    // Etapa 27: hojas normales o una hoja continua que crece.
+    var continuous by remember { mutableStateOf(false) }
     // Lo que guardarán las hojas: un formato de siempre o "img:<id>".
     var templateId by remember { mutableStateOf(PageTemplate.LINED.id) }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -545,7 +555,20 @@ private fun CreateDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((value, label) in listOf(false to "📄 Hojas normales", true to "📜 Hoja continua")) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (continuous == value) Color(0xFFE6E9F7) else Color.Transparent)
+                                .border(1.5.dp, if (continuous == value) Accent else Color(0xFFC5CAD6), RoundedCornerShape(10.dp))
+                                .clickable { continuous = value }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) { Text(label, fontSize = 14.sp, color = Ink) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
                 Text("Formato de las hojas", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 // 6 formatos en dos filas de tres.
@@ -590,7 +613,7 @@ private fun CreateDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(title, templateId) }) { Text("Crear") } },
+        confirmButton = { TextButton(onClick = { onCreate(title, templateId, continuous) }) { Text("Crear") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
@@ -760,7 +783,7 @@ private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
                     .clickable { menuOpen = true }
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
-            NotebookMenu(menuOpen, notebook.favorite, actions) { menuOpen = false }
+            NotebookMenu(menuOpen, notebook.favorite, actions, onDismiss = { menuOpen = false }, continuous = notebook.continuous)
         }
     }
 }

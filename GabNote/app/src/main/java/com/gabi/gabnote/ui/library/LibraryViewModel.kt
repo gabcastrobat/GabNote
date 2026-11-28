@@ -172,6 +172,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFavorite(id: Long, favorite: Boolean) = repository.setFavorite(id, favorite)
 
+    /** Etapa 27: "Hoja continua" u "Hojas normales". */
+    fun setContinuous(id: Long, continuous: Boolean) = repository.setContinuous(id, continuous)
+
     // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
 
     val templates: StateFlow<List<com.gabi.gabnote.data.entity.TemplateEntity>> =
@@ -201,7 +204,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun create(title: String, template: PageTemplate, onCreated: (Long) -> Unit) = create(title, template.id, onCreated)
 
     /** [templateId]: formato de siempre o plantilla propia ("img:<id>"): la usan todas sus hojas. */
-    fun create(title: String, templateId: String, onCreated: (Long) -> Unit) {
+    fun create(title: String, templateId: String, onCreated: (Long) -> Unit, continuous: Boolean = false) {
         val count = notebooks.value?.size ?: 0
         val folder = openFolder
         viewModelScope.launch {
@@ -210,6 +213,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 coverColor = CoverColors[count % CoverColors.size],
                 templateId = templateId,
                 folderId = folder,
+                continuous = continuous,
             )
             onCreated(id)
         }

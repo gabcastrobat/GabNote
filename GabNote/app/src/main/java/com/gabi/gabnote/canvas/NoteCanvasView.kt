@@ -128,6 +128,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             clearSelection()
             if (width > 0) resetToFit()
             committed.document = value
+            // Etapa 27: escribir a menos de 1/4 del borde de abajo hace crecer la hoja continua media hoja.
+            value?.onCommitted = { change -> growIfNeeded(change) }
             value?.onChanged = {
                 // Deshacer, rehacer o cualquier cambio ajeno a la selección la suelta.
                 if (!changingSelection) clearSelection()
@@ -145,6 +147,24 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         set(value) {
             committed.template = value
         }
+
+    /** Etapa 27: alto de la hoja actual (crece en la hoja continua). */
+    var pageHeight: Float = PageSize.HEIGHT
+        set(value) {
+            if (field == value) return
+            field = value
+            committed.pageHeight = value
+            if (width > 0) applyViewport(viewport.scale, viewport.tx, viewport.ty)
+        }
+
+    /**
+     * Etapa 27: cuaderno de hoja continua: un dedo desplaza siempre (no pasa de hoja) y al
+     * escribir cerca del borde de abajo se pide crecer ([onGrow]).
+     */
+    var continuous: Boolean = false
+
+    /** La hoja continua debe crecer hasta este alto. */
+    var onGrow: ((newHeight: Float) -> Unit)? = null
 
     /** Etapa 26: imagen de la plantilla propia de la hoja actual, o null. */
     var templateImage: Bitmap?
@@ -396,7 +416,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                         swipeY = y
                         downTime = event.eventTime
                         // Con zoom mayor al de ajuste un dedo desplaza; en el de ajuste, pasa de hoja.
-                        if (isZoomedIn()) {
+                        // Etapa 27: en la hoja continua desplaza siempre (para hoja nueva hay un botón).
+                        if (isZoomedIn() || continuous) {
                             beginViewGesture()
                             FingerAction.PAN
                         } else FingerAction.SWIPE
@@ -421,7 +442,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                         // Modo dedo: deslizar con dos dedos en el zoom de ajuste pasa de hoja.
                         twoFingerSwipeX = (event.getX(0) + event.getX(1)) / 2
                         twoFingerSwipeY = (event.getY(0) + event.getY(1)) / 2
-                        twoFingerAtFit = !isZoomedIn()
+                        twoFingerAtFit = !isZoomedIn() && !continuous
                         FingerAction.PINCH
                     }
                     else -> {
@@ -1498,6 +1519,16 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     // ---- Zoom de la hoja ---------------------------------------------------------------------
 
     /** Escala del zoom de ajuste: la hoja entera a lo ancho de la pantalla. */
+    private fun growIfNeeded(change: Change) {
+        if (!continuous) return
+        var bottom = 0f
+        for (item in change.added) {
+            val b = if (item is InkItem) item.bounds?.yMax else item.boundsRect()?.bottom
+            if (b != null && b > bottom) bottom = b
+        }
+        if (bottom > pageHeight - PageSize.HEIGHT / 4) onGrow?.invoke(pageHeight + PageSize.HEIGHT / 2)
+    }
+
     private fun fitScale(): Float = width / PageSize.WIDTH
 
     /** Zoom relativo al de ajuste (1 = 100 %). */
@@ -1514,7 +1545,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val fit = fitScale()
         val s = scale.coerceIn(fit * MIN_ZOOM, fit * MAX_ZOOM)
         val pw = PageSize.WIDTH * s
-        val ph = PageSize.HEIGHT * s
+        val ph = pageHeight * s
         val x = if (pw <= width) (width - pw) / 2 else tx.coerceIn(width - pw, 0f)
         val y = if (ph <= height) (height - ph) / 2 else ty.coerceIn(height - ph, 0f)
         viewport.set(s, x, y)

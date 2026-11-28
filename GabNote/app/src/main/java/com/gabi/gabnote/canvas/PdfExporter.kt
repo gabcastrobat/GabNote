@@ -43,6 +43,8 @@ class PdfExporter(private val context: Context) {
         val pdfPage: Int?,
         /** Etapa 26: imagen de su plantilla propia (en filesDir/templates), o null. */
         val templateFile: String? = null,
+        /** Etapa 27: alto de la hoja (la hoja continua sale partida en páginas del tamaño normal). */
+        val heightPt: Float = PageSize.HEIGHT,
     )
 
     private val templates = TemplateRenderer()
@@ -68,11 +70,23 @@ class PdfExporter(private val context: Context) {
     }
 
     private fun exportPage(document: PdfDocument, index: Int, page: Page, source: PdfRenderer?, includeTapes: Boolean) {
+        if (page.pdfPage == null && page.heightPt > PageSize.HEIGHT + 1f) {
+            // Etapa 27: la hoja continua, en tramos del alto normal (cada uno, una página del PDF).
+            val n = kotlin.math.ceil(page.heightPt / PageSize.HEIGHT).toInt()
+            for (k in 0 until n) {
+                exportRegion(document, page, null, includeTapes, RectF(0f, k * PageSize.HEIGHT, PageSize.WIDTH, (k + 1) * PageSize.HEIGHT))
+            }
+        } else {
+            exportRegion(document, page, source, includeTapes, RectF(PageSize.rect))
+        }
+    }
+
+    private fun exportRegion(document: PdfDocument, page: Page, source: PdfRenderer?, includeTapes: Boolean, segment: RectF) {
         val pdfIndex = page.pdfPage?.takeIf { source != null && it in 0 until source.pageCount }
         val items = if (includeTapes) page.items else page.items.filter { it !is TapeItem }
 
         // Qué parte de la hoja va al PDF y de qué tamaño (en puntos, 1/72").
-        val region = RectF(PageSize.rect)
+        val region = RectF(segment)
         val pdfRect = RectF()
         var ptsW = A4_WIDTH_PT
         var ptsH = A4_WIDTH_PT * PageSize.HEIGHT / PageSize.WIDTH
@@ -116,17 +130,17 @@ class PdfExporter(private val context: Context) {
                 source!!.openPage(pdfIndex).use { it.render(bmp, null, t, PdfRenderer.Page.RENDER_MODE_FOR_PRINT) }
             }
             val canvas = Canvas(bmp)
-            templates.draw(canvas, page.template, m, bw, bh)
+            templates.draw(canvas, page.template, m, bw, bh, page.heightPt)
             if (page.templateFile != null && pdfIndex == null) {
                 com.gabi.gabnote.data.media.TemplateFiles.load(context, page.templateFile, maxSide = maxOf(bw, bh))?.let {
-                    templates.drawImage(canvas, it, m)
+                    templates.drawImage(canvas, it, m, page.heightPt)
                     it.recycle()
                 }
             }
             // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
             raster.drawItems(canvas, items.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
 
-            val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), index + 1).create()
+            val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), document.pages.size + 1).create()
             val out = document.startPage(info)
             out.canvas.save()
             out.canvas.scale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat())

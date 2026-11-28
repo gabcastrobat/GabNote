@@ -239,6 +239,9 @@ class PageDocument(
     /** Avisa a la vista (redibujar) y a la barra (habilitar deshacer/rehacer). */
     var onChanged: (() -> Unit)? = null
 
+    /** Etapa 27: cada cambio nuevo (no deshacer/rehacer), para que la hoja continua crezca. */
+    var onCommitted: ((Change) -> Unit)? = null
+
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
@@ -259,6 +262,7 @@ class PageDocument(
         redoStack.clear()
         persist(change)
         onChanged?.invoke()
+        onCommitted?.invoke(change)
     }
 
     fun undo() {

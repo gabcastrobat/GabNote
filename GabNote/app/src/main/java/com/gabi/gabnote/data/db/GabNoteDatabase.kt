@@ -56,6 +56,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
     // v9 (Etapa 24) agrega la tabla folder y notebook.folderId/favorite (null y 0 en lo de antes).
     // v10 (Etapa 25b) agrega la tabla FTS4 page_text (vacía: se llena sola en segundo plano).
     // v11 (Etapa 26) agrega la tabla template (plantillas propias).
+    // v12 (Etapa 27) agrega notebook.continuous (0 en lo de antes).
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -66,6 +67,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10),
         AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -82,7 +84,7 @@ abstract class GabNoteDatabase : RoomDatabase() {
 
     companion object {
         /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
-        const val VERSION = 11
+        const val VERSION = 12
 
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")

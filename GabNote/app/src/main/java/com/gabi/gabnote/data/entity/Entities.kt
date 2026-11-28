@@ -28,6 +28,8 @@ data class NotebookEntity(
     @ColumnInfo(defaultValue = "NULL", index = true) val folderId: Long? = null,
     /** Etapa 24: marcado con estrella (va arriba de todo). */
     @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    /** Etapa 27: "Hoja continua": cada hoja crece hacia abajo al escribir cerca del borde. */
+    @ColumnInfo(defaultValue = "0") val continuous: Boolean = false,
 )
 
 /**

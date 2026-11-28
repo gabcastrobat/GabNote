@@ -37,14 +37,21 @@ class TemplateRenderer {
     private val inverse = Matrix()
     private var dots = FloatArray(0)
 
-    fun draw(canvas: Canvas, template: PageTemplate, pageToScreen: Matrix, viewWidth: Int, viewHeight: Int) {
+    /**
+     * [pageHeight]: alto de la hoja (Etapa 27: la hoja continua es más alta; el formato se repite
+     * hasta abajo).
+     */
+    fun draw(
+        canvas: Canvas, template: PageTemplate, pageToScreen: Matrix, viewWidth: Int, viewHeight: Int,
+        pageHeight: Float = PageSize.HEIGHT,
+    ) {
         if (template == PageTemplate.BLANK) return
         // Zona visible en coordenadas de la hoja: solo se dibuja lo que se ve.
         pageToScreen.invert(inverse)
         visible.set(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
         inverse.mapRect(visible)
         // Solo dentro de la hoja: fuera de ella (con zoom de alejar) no hay renglones.
-        if (!visible.intersect(PageSize.rect)) return
+        if (!visible.intersect(0f, 0f, PageSize.WIDTH, pageHeight)) return
 
         canvas.save()
         canvas.concat(pageToScreen)
@@ -99,9 +106,15 @@ class TemplateRenderer {
     private fun cornell(canvas: Canvas) {
         val header = TOP + LINE_GAP
         horizontalLines(canvas, header + LINE_GAP, LINE_GAP, line)
-        canvas.drawLine(visible.left, header, visible.right, header, accent)
-        canvas.drawLine(CORNELL_CUE_X, header, CORNELL_CUE_X, CORNELL_SUMMARY_Y, accent)
-        canvas.drawLine(visible.left, CORNELL_SUMMARY_Y, visible.right, CORNELL_SUMMARY_Y, accent)
+        // Etapa 27: en una hoja continua, la estructura (columna y resumen) se repite cada alto de hoja.
+        var k = floor(visible.top / PageSize.HEIGHT).toInt().coerceAtLeast(0)
+        while (k * PageSize.HEIGHT <= visible.bottom) {
+            val dy = k * PageSize.HEIGHT
+            canvas.drawLine(visible.left, dy + header, visible.right, dy + header, accent)
+            canvas.drawLine(CORNELL_CUE_X, dy + header, CORNELL_CUE_X, dy + CORNELL_SUMMARY_Y, accent)
+            canvas.drawLine(visible.left, dy + CORNELL_SUMMARY_Y, visible.right, dy + CORNELL_SUMMARY_Y, accent)
+            k++
+        }
     }
 
     /** Pentagramas: grupos de 5 líneas con margen a los lados. */
@@ -130,14 +143,19 @@ class TemplateRenderer {
      * Dibuja la imagen de una plantilla propia ajustada a la hoja sin deformarla (entera, centrada).
      * [m] lleva de la hoja al Canvas.
      */
-    fun drawImage(canvas: Canvas, image: android.graphics.Bitmap, m: Matrix) {
+    fun drawImage(canvas: Canvas, image: android.graphics.Bitmap, m: Matrix, pageHeight: Float = PageSize.HEIGHT) {
         val s = minOf(PageSize.WIDTH / image.width, PageSize.HEIGHT / image.height)
         val w = image.width * s
         val h = image.height * s
-        imageRect.set((PageSize.WIDTH - w) / 2, (PageSize.HEIGHT - h) / 2, (PageSize.WIDTH + w) / 2, (PageSize.HEIGHT + h) / 2)
         canvas.save()
         canvas.concat(m)
-        canvas.drawBitmap(image, null, imageRect, imagePaint)
+        // Etapa 27: en una hoja continua la plantilla se repite cada alto de hoja.
+        var dy = 0f
+        while (dy < pageHeight) {
+            imageRect.set((PageSize.WIDTH - w) / 2, dy + (PageSize.HEIGHT - h) / 2, (PageSize.WIDTH + w) / 2, dy + (PageSize.HEIGHT + h) / 2)
+            if (canvas.quickReject(imageRect).not()) canvas.drawBitmap(image, null, imageRect, imagePaint)
+            dy += PageSize.HEIGHT
+        }
         canvas.restore()
     }
 }

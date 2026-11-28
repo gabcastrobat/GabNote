@@ -1,0 +1,186 @@
+-- GabNote · Etapa 27 · Hoja que se alarga.
+--
+-- Solo agrega la columna notebook.continuous ("Hoja continua"; false en lo de antes). El alto de
+-- cada hoja ya viajaba en page.height_pt: ahora un cambio de alto cuenta como cambio aunque
+-- coincida el updated_at. La bajada no cambia (los cuadernos traen todas sus columnas).
+
+alter table notebook add column continuous boolean not null default false;
+
+-- ---- Subida: igual que en 007, más notebook.continuous (y el alto de la hoja cuenta como cambio) --
+create or replace function sync_push(changes jsonb) returns jsonb
+language plpgsql security invoker set search_path = public, pg_catalog as $$
+declare
+  me text := public.app_user_id();
+  skipped uuid[] := '{}';
+  n_up integer := 0;
+  c integer;
+begin
+  if me is null then
+    raise exception 'sin sesión' using errcode = '28000';
+  end if;
+
+  -- 1) Borrados: lápida (una sola vez) y fuera la fila. Un cuaderno se lleva todo su contenido.
+  insert into tombstone (uid, kind, deleted_at)
+  select d.uid, d.kind, d.deleted_at
+  from jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text, deleted_at bigint)
+  on conflict (uid) do nothing;
+
+  delete from element e using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where (d.kind = 'ELEMENT' and e.uid = d.uid) or (d.kind = 'NOTEBOOK' and e.notebook_uid = d.uid)
+       or (d.kind = 'PAGE' and e.page_uid = d.uid);
+  delete from tag t using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where (d.kind = 'TAG' and t.uid = d.uid) or (d.kind = 'NOTEBOOK' and t.notebook_uid = d.uid)
+       or (d.kind = 'PAGE' and t.page_uid = d.uid);
+  delete from page p using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where (d.kind = 'PAGE' and p.uid = d.uid) or (d.kind = 'NOTEBOOK' and p.notebook_uid = d.uid);
+  delete from notebook nb using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where d.kind = 'NOTEBOOK' and nb.uid = d.uid;
+  delete from folder f using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where d.kind = 'FOLDER' and f.uid = d.uid;
+  delete from template tp using jsonb_to_recordset(coalesce(changes->'deletes', '[]')) as d(uid uuid, kind text)
+    where d.kind = 'TEMPLATE' and tp.uid = d.uid;
+
+  -- 1b) Plantillas propias (Etapa 26): nombre y archivo; gana el updated_at más reciente.
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'templates', '[]')) as x(
+      uid uuid, name text, file text, width integer, height integer, created_at bigint, updated_at bigint)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone)
+  ), ins as (
+    insert into template (uid, name, file, width, height, created_at, updated_at)
+    select uid, name, file, width, height, created_at, updated_at from ok
+    on conflict (uid) do update set
+      name = excluded.name, file = excluded.file, width = excluded.width, height = excluded.height,
+      created_at = excluded.created_at, updated_at = excluded.updated_at
+    where template.updated_at < excluded.updated_at
+       or (template.updated_at = excluded.updated_at
+           and (template.name, template.file) is distinct from (excluded.name, excluded.file))
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'templates', '[]')) as x(uid uuid)
+                               where uid in (select uid from tombstone));
+
+  -- 2) Carpetas (nombre y color: gana el updated_at más reciente).
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'folders', '[]')) as x(
+      uid uuid, name text, color integer, sort_order integer, created_at bigint, updated_at bigint)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone)
+  ), ins as (
+    insert into folder (uid, name, color, sort_order, created_at, updated_at)
+    select uid, name, color, sort_order, created_at, updated_at from ok
+    on conflict (uid) do update set
+      name = excluded.name, color = excluded.color, sort_order = excluded.sort_order,
+      created_at = excluded.created_at, updated_at = excluded.updated_at
+    where folder.updated_at < excluded.updated_at
+       or (folder.updated_at = excluded.updated_at
+           and (folder.name, folder.color, folder.sort_order)
+               is distinct from (excluded.name, excluded.color, excluded.sort_order))
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'folders', '[]')) as x(uid uuid)
+                               where uid in (select uid from tombstone));
+
+  -- 3) Cuadernos (título, color, carpeta, favorito: gana el updated_at más reciente).
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'notebooks', '[]')) as x(
+      uid uuid, title text, cover_color integer, sort_order integer, pdf_file text,
+      created_at bigint, updated_at bigint, folder_uid uuid, favorite boolean, continuous boolean)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone)
+  ), ins as (
+    insert into notebook (uid, title, cover_color, sort_order, pdf_file, created_at, updated_at, folder_uid, favorite, continuous)
+    select uid, title, cover_color, sort_order, pdf_file, created_at, updated_at, folder_uid, coalesce(favorite, false),
+           coalesce(continuous, false) from ok
+    on conflict (uid) do update set
+      title = excluded.title, cover_color = excluded.cover_color, sort_order = excluded.sort_order,
+      pdf_file = excluded.pdf_file, created_at = excluded.created_at, updated_at = excluded.updated_at,
+      folder_uid = excluded.folder_uid, favorite = excluded.favorite, continuous = excluded.continuous
+    where notebook.updated_at < excluded.updated_at
+       or (notebook.updated_at = excluded.updated_at
+           and (notebook.title, notebook.cover_color, notebook.sort_order, notebook.pdf_file, notebook.folder_uid, notebook.favorite, notebook.continuous)
+               is distinct from (excluded.title, excluded.cover_color, excluded.sort_order, excluded.pdf_file, excluded.folder_uid, excluded.favorite, excluded.continuous))
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'notebooks', '[]')) as x(uid uuid)
+                               where uid in (select uid from tombstone));
+
+  -- 4) Hojas.
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'pages', '[]')) as x(
+      uid uuid, notebook_uid uuid, position double precision, width_pt real, height_pt real,
+      template_id text, pdf_page integer, updated_at bigint)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone) and notebook_uid not in (select uid from tombstone)
+  ), ins as (
+    insert into page (uid, notebook_uid, position, width_pt, height_pt, template_id, pdf_page, updated_at)
+    select uid, notebook_uid, position, width_pt, height_pt, template_id, pdf_page, updated_at from ok
+    on conflict (uid) do update set
+      notebook_uid = excluded.notebook_uid, position = excluded.position, width_pt = excluded.width_pt,
+      height_pt = excluded.height_pt, template_id = excluded.template_id, pdf_page = excluded.pdf_page,
+      updated_at = excluded.updated_at
+    where page.updated_at < excluded.updated_at
+       or (page.updated_at = excluded.updated_at
+           and (page.position, page.template_id, page.pdf_page, page.height_pt)
+               is distinct from (excluded.position, excluded.template_id, excluded.pdf_page, excluded.height_pt))
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'pages', '[]')) as x(uid uuid, notebook_uid uuid)
+                               where uid in (select uid from tombstone) or notebook_uid in (select uid from tombstone));
+
+  -- 5) Elementos: inmutables, así que si ya existe no se toca.
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'elements', '[]')) as x(
+      uid uuid, notebook_uid uuid, page_uid uuid, type text, z_index integer, "left" real, top real,
+      "right" real, bottom real, created_at bigint, data jsonb, inputs_b64 text)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone) and notebook_uid not in (select uid from tombstone)
+      and page_uid not in (select uid from tombstone)
+  ), ins as (
+    insert into element (uid, notebook_uid, page_uid, type, z_index, "left", top, "right", bottom, created_at, data, inputs)
+    select uid, notebook_uid, page_uid, type, z_index, "left", top, "right", bottom, created_at,
+           coalesce(data, '{}'::jsonb), decode(inputs_b64, 'base64')
+    from ok
+    on conflict (uid) do nothing
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'elements', '[]')) as x(uid uuid, notebook_uid uuid, page_uid uuid)
+                               where uid in (select uid from tombstone) or notebook_uid in (select uid from tombstone)
+                                  or page_uid in (select uid from tombstone));
+
+  -- 6) Etiquetas: también se crean y se borran, nunca se editan.
+  with src as (
+    select * from jsonb_to_recordset(coalesce(changes->'tags', '[]')) as x(
+      uid uuid, notebook_uid uuid, page_uid uuid, name text, "left" real, top real, "right" real,
+      bottom real, thumb_file text, created_at bigint)
+  ), ok as (
+    select * from src where uid not in (select uid from tombstone) and notebook_uid not in (select uid from tombstone)
+      and page_uid not in (select uid from tombstone)
+  ), ins as (
+    insert into tag (uid, notebook_uid, page_uid, name, "left", top, "right", bottom, thumb_file, created_at)
+    select uid, notebook_uid, page_uid, name, "left", top, "right", bottom, thumb_file, created_at from ok
+    on conflict (uid) do nothing
+    returning 1
+  )
+  select count(*) into c from ins;
+  n_up := n_up + c;
+  skipped := skipped || array(select uid from jsonb_to_recordset(coalesce(changes->'tags', '[]')) as x(uid uuid, notebook_uid uuid, page_uid uuid)
+                               where uid in (select uid from tombstone) or notebook_uid in (select uid from tombstone)
+                                  or page_uid in (select uid from tombstone));
+
+  return jsonb_build_object('written', n_up, 'skipped', to_jsonb(skipped));
+end $$;
+
+revoke all on function sync_push(jsonb) from public, anonymous;
+grant execute on function sync_push(jsonb) to authenticated;
+

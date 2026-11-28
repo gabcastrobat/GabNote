@@ -60,7 +60,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
                         val it = r.notebook
                         nbOut += NotebookDto(
                             it.uid, it.title, it.coverColor, it.sortOrder, it.pdfFile, it.createdAt, it.updatedAt,
-                            folderUid = r.folderUid, favorite = it.favorite,
+                            folderUid = r.folderUid, favorite = it.favorite, continuous = it.continuous,
                         )
                     }
                     SyncKind.FOLDER -> folders[row.uid]?.let {

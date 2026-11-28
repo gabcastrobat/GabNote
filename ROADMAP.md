@@ -24,7 +24,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **24 Carpetas en la biblioteca** — Agrupar cuadernos en carpetas dentro de la biblioteca.
 - [x] **25a Búsqueda por título** — Buscar cuadernos y hojas por su nombre.
 - [x] **25b Búsqueda en letra a mano** — Buscar palabras dentro de lo escrito a mano usando el reconocimiento sin internet.
-- [ ] **26 Plantillas propias** — Crear y guardar plantillas de hoja personalizadas a partir de una imagen o PDF.
+- [x] **26 Plantillas propias** — Crear y guardar plantillas de hoja personalizadas a partir de una imagen o PDF.
 - [ ] **27 Hoja que se alarga** — Hoja sin final fijo que crece hacia abajo mientras se escribe.
 - [ ] **28 Hipervínculos** — Enlaces dentro de la hoja hacia otra hoja, otro cuaderno o una página web.
 - [ ] **29a Capas** — Varias capas por hoja que se pueden mostrar, ocultar y bloquear.

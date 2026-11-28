@@ -99,6 +99,8 @@ data class NotebookDto(
     /** Etapa 24: uid de su carpeta (null = raíz) y estrella. */
     @SerialName("folder_uid") val folderUid: String? = null,
     val favorite: Boolean = false,
+    /** Etapa 27: hoja continua. */
+    val continuous: Boolean = false,
 )
 
 @Serializable

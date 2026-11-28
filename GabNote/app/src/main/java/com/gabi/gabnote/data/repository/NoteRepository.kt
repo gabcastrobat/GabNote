@@ -134,7 +134,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
         createNotebook(title, coverColor, template.id, folderId)
 
     /** [templateId]: un formato de siempre o una plantilla propia ("img:<id>", Etapa 26). */
-    suspend fun createNotebook(title: String, coverColor: Int, templateId: String, folderId: Long? = null): Long = run {
+    suspend fun createNotebook(
+        title: String, coverColor: Int, templateId: String, folderId: Long? = null, continuous: Boolean = false,
+    ): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -144,6 +146,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 createdAt = now,
                 updatedAt = now,
                 folderId = folderId,
+                continuous = continuous,
             )
             val id = db.notebookDao().insert(notebook)
             val page = newPage(id, 0.0, templateId, now)
@@ -244,6 +247,25 @@ class NoteRepository(private val db: GabNoteDatabase) {
             val now = System.currentTimeMillis()
             db.notebookDao().setFolder(id, folderId, now)
             recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Etapa 27: "Hoja continua" o "Hojas normales". */
+    fun setContinuous(id: Long, continuous: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setContinuous(id, continuous, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Etapa 27: la hoja continua crece hasta [height] (unidades de la hoja). Nunca se achica. */
+    fun growPage(notebookId: Long, pageId: Long, height: Float) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.pageDao().setHeight(pageId, height, now)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
         }
     }
 

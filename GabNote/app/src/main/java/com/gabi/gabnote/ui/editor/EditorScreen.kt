@@ -148,6 +148,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     onDocumentChanged = vm::onDocumentChanged
                     onSwipe = { toNext -> if (toNext) vm.nextPage() else vm.previousPage() }
                     onTagZone = { zone, thumb -> vm.pendingTag = zone to thumb }
+                    // Etapa 27: la hoja continua crece al escribir cerca del borde de abajo.
+                    onGrow = vm::growPage
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
                     // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
                     onTextEditing = { style ->
@@ -168,6 +170,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 canvas.magnifierZoom = vm.magnifierZoom
                 canvas.template = vm.currentTemplate
                 canvas.templateImage = vm.templateBitmap
+                canvas.continuous = vm.continuous
+                canvas.pageHeight = vm.currentPageHeight
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
@@ -270,6 +274,11 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
             }) { Text("📑", fontSize = 16.sp) }
             Spacer(Modifier.width(8.dp))
             PageIndicator(vm = vm, compact = compact)
+            // Etapa 27: en la hoja continua deslizar no cambia de hoja; la nueva se pide aquí.
+            if (vm.continuous) {
+                Spacer(Modifier.width(8.dp))
+                Pill(onClick = vm::newPageAtEnd) { Text("＋ Hoja", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }
         }
 
         Pill(

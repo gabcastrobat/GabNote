@@ -236,6 +236,7 @@ class SyncApplier(
                 NotebookEntity(
                     title = n.title, coverColor = n.coverColor, sortOrder = n.sortOrder, createdAt = n.createdAt,
                     updatedAt = n.updatedAt, pdfFile = n.pdfFile, uid = n.uid, folderId = folderId, favorite = n.favorite,
+                    continuous = n.continuous,
                 )
             )
             return true
@@ -243,9 +244,10 @@ class SyncApplier(
         val localPending = dao.pendingUpsert(SyncKind.NOTEBOOK.name, n.uid) > 0
         if (localPending && local.updatedAt >= n.updatedAt) return true // gana el cambio local, que se subirá
         if (local.title != n.title || local.coverColor != n.coverColor || local.sortOrder != n.sortOrder ||
-            local.pdfFile != n.pdfFile || local.folderId != folderId || local.favorite != n.favorite
+            local.pdfFile != n.pdfFile || local.folderId != folderId || local.favorite != n.favorite ||
+            local.continuous != n.continuous
         ) {
-            dao.updateNotebook(local.id, n.title, n.coverColor, n.sortOrder, n.pdfFile, folderId, n.favorite, n.updatedAt)
+            dao.updateNotebook(local.id, n.title, n.coverColor, n.sortOrder, n.pdfFile, folderId, n.favorite, n.continuous, n.updatedAt)
             changes.notebooks += local.id
         }
         return true
@@ -268,7 +270,10 @@ class SyncApplier(
         }
         val localPending = dao.pendingUpsert(SyncKind.PAGE.name, p.uid) > 0
         if (localPending && local.updatedAt >= p.updatedAt) return true
-        if (local.position != p.position || local.templateId != p.templateId || local.pdfPage != p.pdfPage) {
+        // Etapa 27: el alto también (la hoja continua creció en otro dispositivo).
+        if (local.position != p.position || local.templateId != p.templateId || local.pdfPage != p.pdfPage ||
+            local.heightPt != p.heightPt
+        ) {
             dao.updatePage(local.id, p.position, p.widthPt, p.heightPt, p.templateId, p.pdfPage, maxOf(local.updatedAt, p.updatedAt))
             changes.notebooks += notebook.id
         }

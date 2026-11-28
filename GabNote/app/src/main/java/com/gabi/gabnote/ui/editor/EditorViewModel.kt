@@ -111,6 +111,42 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
+    // ---- Hoja que se alarga (Etapa 27) ---------------------------------------------------------
+
+    /** El cuaderno es de hoja continua. */
+    var continuous by mutableStateOf(false)
+        private set
+
+    /** Alto de la hoja actual (unidades de la hoja). */
+    val currentPageHeight: Float
+        get() = currentPage?.heightPt?.takeIf { it > 0f } ?: com.gabi.gabnote.canvas.PageSize.HEIGHT
+
+    /** La hoja continua creció (se escribió cerca del borde de abajo). Nunca se achica. */
+    fun growPage(height: Float) {
+        val id = notebookId ?: return
+        val page = currentPage ?: return
+        if (!continuous || height <= page.heightPt) return
+        repository.growPage(id, page.id, height)
+        pages = pages.toMutableList().also { it[pageIndex] = page.copy(heightPt = height) }
+    }
+
+    /** "＋ Hoja" de la hoja continua: una hoja nueva al final, y se va a ella. */
+    fun newPageAtEnd() {
+        val id = notebookId ?: return
+        if (busy || pages.isEmpty()) return
+        commitPendingDelete()
+        busy = true
+        viewModelScope.launch {
+            try {
+                val page = repository.addPage(id, currentTemplateId)
+                pages = pages + page
+                showPage(pages.lastIndex)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
 
     /** Lo que guarda la hoja actual: un formato de siempre o "img:<id>". */
@@ -271,6 +307,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             repository.prepareIds()
             val notebook = repository.notebook(id)
             notebookTitle = notebook?.title.orEmpty()
+            continuous = notebook?.continuous == true
             pdfFileName = notebook?.pdfFile
             pdfDownloading = false
             notebook?.pdfFile?.let { name ->
@@ -529,7 +566,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = pendingDelete?.page?.id
         val fresh = repository.pagesOf(id).filter { it.id != hidden }
         if (notebookId != id) return
-        repository.notebook(id)?.let { notebookTitle = it.title }
+        repository.notebook(id)?.let {
+            notebookTitle = it.title
+            continuous = it.continuous
+        }
         pages = fresh
         val index = fresh.indexOfFirst { it.id == currentId }
         if (index >= 0) pageIndex = index
@@ -576,6 +616,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     PdfExporter.Page(
                         items, PageTemplate.fromId(page.templateId), page.pdfPage,
                         templateFile = com.gabi.gabnote.data.entity.TemplateEntity.idOf(page.templateId)?.let(templateFiles::get),
+                        heightPt = page.heightPt,
                     )
                 }
                 withContext(Dispatchers.IO) {

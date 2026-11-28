@@ -52,9 +52,13 @@ import com.gabi.gabnote.tools.PageTemplate
  * El lienzo es una View: Compose solo le pasa lo que cambia.
  */
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     BackHandler(onBack = onBack)
+    // Etapa 19: celular (pantalla chica).
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
+    LaunchedEffect(compact) { if (compact) vm.offerHandwritingModelOnce() }
     // Etapa 18: el cuaderno se borró en otro dispositivo (borrar gana): de vuelta a la biblioteca.
     val ctx = LocalContext.current
     LaunchedEffect(vm.deletedRemotely) {
@@ -135,6 +139,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 canvas.template = vm.currentTemplate
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
+                canvas.fingerMode = vm.fingerMode
                 canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)
                 if (canvas.document !== vm.document) {
                     canvas.document = vm.document
@@ -143,38 +148,68 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
             },
         )
 
-        Toolbar(
-            vm = vm,
-            onPhotoFromGallery = {
-                pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            },
-            onPhotoFromCamera = {
-                val uri = cameraFileUri(context)
-                cameraUri = uri
-                runCatching { takePhoto.launch(uri) }.onFailure { vm.message = "No hay una app de cámara disponible" }
-            },
-            onBeautify = {
-                // Con escritura seleccionada, la embellece; si no, activa el lazo para elegirla.
-                if (canvasRef?.beautifySelection() != true) {
-                    vm.selectLasso()
-                    vm.message = "➰ Encierra la escritura y toca ✨"
-                }
-            },
-            onExportPdf = { vm.askExport = true },
-            onOpenStickers = {
-                panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
-                if (vm.stickers.isEmpty()) vm.loadStickers()
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 12.dp),
-        )
+        // Etapa 19: en el celular, barra compacta con hojas inferiores.
+        if (compact) {
+            CompactToolbar(
+                vm = vm,
+                onPhotoFromGallery = {
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPhotoFromCamera = {
+                    val uri = cameraFileUri(context)
+                    cameraUri = uri
+                    runCatching { takePhoto.launch(uri) }.onFailure { vm.message = "No hay una app de cámara disponible" }
+                },
+                onBeautify = {
+                    // Con escritura seleccionada, la embellece; si no, activa el lazo para elegirla.
+                    if (canvasRef?.beautifySelection() != true) {
+                        vm.selectLasso()
+                        vm.message = "➰ Encierra la escritura y toca ✨"
+                    }
+                },
+                onExportPdf = { vm.askExport = true },
+                onOpenStickers = {
+                    panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
+                    if (vm.stickers.isEmpty()) vm.loadStickers()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp),
+            )
+        } else {
+            Toolbar(
+                vm = vm,
+                onPhotoFromGallery = {
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPhotoFromCamera = {
+                    val uri = cameraFileUri(context)
+                    cameraUri = uri
+                    runCatching { takePhoto.launch(uri) }.onFailure { vm.message = "No hay una app de cámara disponible" }
+                },
+                onBeautify = {
+                    // Con escritura seleccionada, la embellece; si no, activa el lazo para elegirla.
+                    if (canvasRef?.beautifySelection() != true) {
+                        vm.selectLasso()
+                        vm.message = "➰ Encierra la escritura y toca ✨"
+                    }
+                },
+                onExportPdf = { vm.askExport = true },
+                onOpenStickers = {
+                    panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
+                    if (vm.stickers.isEmpty()) vm.loadStickers()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp),
+            )
+        }
 
         Pill(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(16.dp)
-                .widthIn(max = 220.dp),
+                .padding(if (compact) 8.dp else 16.dp)
+                .widthIn(max = if (compact) 110.dp else 220.dp),
             onClick = onBack,
         ) {
             Text(
@@ -187,15 +222,16 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
 
         PageIndicator(
             vm = vm,
+            compact = compact,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(16.dp),
+                .padding(if (compact) 8.dp else 16.dp),
         )
 
         Pill(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp),
+                .padding(if (compact) 8.dp else 16.dp),
             onClick = { panel = if (panel == SidePanel.TAGS) SidePanel.NONE else SidePanel.TAGS },
         ) {
             Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp)
@@ -205,7 +241,35 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
             Pill(modifier = Modifier.align(Alignment.Center), onClick = {}) { Text("Insertando…", fontSize = 14.sp) }
         }
 
-        when (panel) {
+        if (compact && panel != SidePanel.NONE) {
+            androidx.compose.material3.ModalBottomSheet(
+                onDismissRequest = { panel = SidePanel.NONE },
+                containerColor = Color.White,
+            ) {
+                when (panel) {
+                    SidePanel.STICKERS -> StickersPanel(
+                        vm = vm,
+                        onChooseFolder = { pickFolder.launch(vm.stickerFolder) },
+                        onPick = {
+                            insert(it.uri, sticker = true)
+                            panel = SidePanel.NONE
+                        },
+                        onClose = { panel = SidePanel.NONE },
+                        inSheet = true,
+                    )
+                    SidePanel.TAGS -> TagsPanel(
+                        vm = vm,
+                        onGo = {
+                            vm.goToTag(it)
+                            panel = SidePanel.NONE
+                        },
+                        onClose = { panel = SidePanel.NONE },
+                        inSheet = true,
+                    )
+                    SidePanel.NONE -> Unit
+                }
+            }
+        } else when (panel) {
             SidePanel.STICKERS -> StickersPanel(
                 vm = vm,
                 onChooseFolder = { pickFolder.launch(vm.stickerFolder) },
@@ -284,7 +348,7 @@ private fun cameraFileUri(context: Context): Uri {
 
 /** "Hoja X de N · Formato". Al tocarlo se elige el formato de esta hoja. */
 @Composable
-private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier) {
+private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, compact: Boolean = false) {
     val total = vm.pages.size
     if (total == 0) return
     var menuOpen by remember { mutableStateOf(false) }
@@ -292,12 +356,12 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier) {
         Pill(onClick = { menuOpen = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Hoja ${vm.pageIndex + 1} de $total",
+                    text = if (compact) "${vm.pageIndex + 1}/$total" else "Hoja ${vm.pageIndex + 1} de $total",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "  ·  ${vm.currentTemplate.label} ▾",
+                    text = if (compact) " ▾" else "  ·  ${vm.currentTemplate.label} ▾",
                     fontSize = 14.sp,
                     color = Color(0xFF6B7180),
                 )

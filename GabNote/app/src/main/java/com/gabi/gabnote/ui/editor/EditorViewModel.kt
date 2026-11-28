@@ -70,6 +70,36 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var document by mutableStateOf<PageDocument?>(null)
         private set
 
+    /**
+     * Modo dedo (Etapa 19): un dedo dibuja y dos navegan. Por omisión, encendido en el celular o
+     * si no hay lápiz; se recuerda lo que elija la persona en este dispositivo.
+     */
+    var fingerMode by mutableStateOf(
+        prefs.getBoolean("finger_mode", com.gabi.gabnote.ui.DeviceKind.fingerModeByDefault(app))
+    )
+        private set
+
+    fun toggleFingerMode() {
+        fingerMode = !fingerMode
+        prefs.edit().putBoolean("finger_mode", fingerMode).apply()
+        message = if (fingerMode) "☝️ Modo dedo: un dedo escribe, dos dedos mueven y pasan de hoja"
+        else "✍️ Modo lápiz: el lápiz escribe, el dedo mueve y pasa de hoja"
+    }
+
+    /**
+     * En el celular (Etapa 19): la primera vez que se abre un cuaderno se ofrece descargar el
+     * modelo de escritura en español, con aviso. Si se dice "Ahora no", se vuelve a ofrecer al
+     * usar ✨ como siempre.
+     */
+    fun offerHandwritingModelOnce() {
+        if (prefs.getBoolean("model_offered", false)) return
+        prefs.edit().putBoolean("model_offered", true).apply()
+        viewModelScope.launch {
+            val ready = runCatching { Handwriting.isModelReady() }.getOrDefault(true)
+            if (!ready && beautify == null) beautify = Beautify.AskDownload(emptyList(), RectF())
+        }
+    }
+
     /** El cuaderno abierto se borró en otro dispositivo (Etapa 18): la pantalla vuelve a la biblioteca. */
     var deletedRemotely by mutableStateOf(false)
         private set
@@ -450,6 +480,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 Handwriting.download()
+                if (ask.strokes.isEmpty()) {
+                    // Descarga ofrecida al abrir (celular): no hay nada que reconocer todavía.
+                    beautify = null
+                    message = "Listo: ✨ ya reconoce tu letra, también sin internet."
+                    return@launch
+                }
                 recognize(ask.strokes, ask.area)
             } catch (e: Exception) {
                 android.util.Log.e("GabNote", "Descarga del modelo", e)

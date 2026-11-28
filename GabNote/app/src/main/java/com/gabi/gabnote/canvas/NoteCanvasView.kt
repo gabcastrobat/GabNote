@@ -137,6 +137,17 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     /** Página del PDF de la hoja actual (null si no tiene) y las de las hojas vecinas. */
     fun setPdfPage(page: Int?, neighbours: List<Int>) = committed.setPdfPage(page, neighbours)
 
+    /**
+     * Modo dedo (Etapa 19): un dedo dibuja con la herramienta activa y dos dedos desplazan, hacen
+     * zoom y pasan de hoja. Apagado (tablet con lápiz), el dedo solo navega, como siempre.
+     */
+    var fingerMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            router.fingerDraws = value
+        }
+
     /** Deslizar con un dedo: true = hacia la izquierda (siguiente), false = derecha (anterior). */
     var onSwipe: ((toNext: Boolean) -> Unit)? = null
 
@@ -250,6 +261,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private enum class FingerAction { NONE, SWIPE, PAN, PINCH, MANIPULATE, LENS_PAN, LENS_SOURCE, RULER, CROP }
 
     private var fingerAction = FingerAction.NONE
+    private var twoFingerSwipeX = 0f
+    private var twoFingerSwipeY = 0f
+    private var twoFingerAtFit = false
     private var swipeX = 0f
     private var swipeY = 0f
     private var fingerLastX = 0f
@@ -310,6 +324,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                         fingerAction != FingerAction.LENS_PAN && fingerAction != FingerAction.LENS_SOURCE -> {
                         if (!wasViewGesture) beginViewGesture()
                         startPinch(event)
+                        // Modo dedo: deslizar con dos dedos en el zoom de ajuste pasa de hoja.
+                        twoFingerSwipeX = (event.getX(0) + event.getX(1)) / 2
+                        twoFingerSwipeY = (event.getY(0) + event.getY(1)) / 2
+                        twoFingerAtFit = !isZoomedIn()
                         FingerAction.PINCH
                     }
                     else -> {
@@ -350,6 +368,14 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     // Queda un dedo: el gesto termina (el que queda no hace nada hasta soltar).
                     endViewGesture()
                     fingerAction = FingerAction.NONE
+                    if (fingerMode && twoFingerAtFit && event.pointerCount >= 2) {
+                        val dx = (event.getX(0) + event.getX(1)) / 2 - twoFingerSwipeX
+                        val dy = (event.getY(0) + event.getY(1)) / 2 - twoFingerSwipeY
+                        if (abs(dx) > minSwipe && abs(dx) > 1.5f * abs(dy)) {
+                            resetToFit()
+                            onSwipe?.invoke(dx < 0)
+                        }
+                    }
                 }
                 else -> Unit
             }
@@ -542,7 +568,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     private fun isStylusPointer(event: MotionEvent, index: Int): Boolean {
         val type = event.getToolType(index)
-        return type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER
+        return type == MotionEvent.TOOL_TYPE_STYLUS || type == MotionEvent.TOOL_TYPE_ERASER ||
+            (fingerMode && type == MotionEvent.TOOL_TYPE_FINGER)
     }
 
     // ---- Tinta -------------------------------------------------------------------------------

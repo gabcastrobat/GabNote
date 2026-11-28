@@ -62,9 +62,26 @@ private val Tile = Color(0xFFF1F3F7)
 /** Miniaturas ya cargadas (stickers y etiquetas). */
 private val thumbCache = LruCache<String, Bitmap>(80)
 
-/** Panel lateral derecho con título y botón para cerrar. */
+/**
+ * Panel lateral derecho con título y botón para cerrar. En el celular ([inSheet], Etapa 19) va
+ * dentro de una hoja inferior: ocupa el ancho y no lleva marco propio.
+ */
 @Composable
-private fun SidePanelFrame(title: String, onClose: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun SidePanelFrame(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    inSheet: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (inSheet) {
+        Column(modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+        return
+    }
     Surface(
         modifier = modifier
             .fillMaxHeight()
@@ -100,8 +117,9 @@ fun StickersPanel(
     onPick: (StickerFile) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    inSheet: Boolean = false,
 ) {
-    SidePanelFrame("Stickers", onClose, modifier) {
+    SidePanelFrame("Stickers", onClose, modifier, inSheet) {
         if (vm.stickerFolder == null) {
             Text(
                 "Elige tu carpeta de stickers. Solo se pide una vez: después se abre sola.",
@@ -157,8 +175,9 @@ fun TagsPanel(
     onGo: (TagEntity) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    inSheet: Boolean = false,
 ) {
-    SidePanelFrame("Etiquetas", onClose, modifier) {
+    SidePanelFrame("Etiquetas", onClose, modifier, inSheet) {
         if (vm.tags.isEmpty()) {
             Text(
                 "Todavía no hay etiquetas. Elige \"Etiqueta\" en la barra y arrastra un rectángulo sobre la zona.",

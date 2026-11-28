@@ -90,6 +90,8 @@ fun LibraryScreen(
     onSettings: () -> Unit = {},
     /** Etapa 25a: abrir el cuaderno de una etiqueta, en su zona. */
     onOpenTag: (TagEntity) -> Unit = {},
+    /** Etapa 25b: abrir una hoja encontrada por lo escrito a mano, marcando dónde está. */
+    onOpenPage: (notebookId: Long, pageId: Long, zone: android.graphics.RectF?) -> Unit = { _, _, _ -> },
 ) {
     val notebooks by vm.notebooks.collectAsState()
     val loadedFolders by vm.folders.collectAsState()
@@ -185,6 +187,7 @@ fun LibraryScreen(
         InitialUploadCard()
         SearchBar(vm.query, onChange = { vm.query = it }, compact = compact)
         if (results != null) {
+            val progress by vm.indexProgress.collectAsState()
             SearchResultsList(
                 results = results,
                 compact = compact,
@@ -192,6 +195,16 @@ fun LibraryScreen(
                 onOpenFolder = { id -> vm.query = ""; vm.openFolder = id },
                 onOpenTag = onOpenTag,
                 folderName = { id -> folders.firstOrNull { it.id == id }?.name },
+                handwriting = HandwritingSearchState(
+                    pages = vm.pageResults,
+                    modelReady = vm.modelReady,
+                    downloading = vm.downloadingModel,
+                    error = vm.modelError,
+                    indexed = progress.first,
+                    total = progress.second,
+                    onDownload = vm::downloadModel,
+                    onOpen = { row -> onOpenPage(row.page.notebookId, row.page.id, vm.zoneOf(row)) },
+                ),
             )
         } else if (compact) {
             androidx.compose.foundation.lazy.LazyColumn(
@@ -753,6 +766,7 @@ private fun SearchResultsList(
     onOpenFolder: (Long) -> Unit,
     onOpenTag: (TagEntity) -> Unit,
     folderName: (Long) -> String?,
+    handwriting: HandwritingSearchState,
 ) {
     androidx.compose.foundation.lazy.LazyColumn(
         contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 24.dp, vertical = 12.dp),
@@ -761,7 +775,7 @@ private fun SearchResultsList(
             .fillMaxSize()
             .then(if (compact) Modifier else Modifier.padding(end = 0.dp)),
     ) {
-        if (results.isEmpty) {
+        if (results.isEmpty && handwriting.pages.isEmpty()) {
             item(key = "none") {
                 Text("No hay nada con ese nombre.", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 24.dp))
             }
@@ -787,8 +801,112 @@ private fun SearchResultsList(
             item(key = "h-t") { SectionTitle("Etiquetas") }
             lazyItems(results.tags, key = { "t-${it.tag.id}" }) { row -> TagResultRow(row) { onOpenTag(row.tag) } }
         }
+        // ---- Etapa 25b: en lo escrito a mano ----
+        item(key = "h-hw") { HandwritingHeader(handwriting) }
+        lazyItems(handwriting.pages, key = { "p-${it.page.id}" }) { row -> PageResultRow(row) { handwriting.onOpen(row) } }
     }
 }
+
+/** Lo de la búsqueda en lo escrito a mano (Etapa 25b). */
+private class HandwritingSearchState(
+    val pages: List<com.gabi.gabnote.data.dao.PageSearchRow>,
+    val modelReady: Boolean?,
+    val downloading: Boolean,
+    val error: String?,
+    val indexed: Int,
+    val total: Int,
+    val onDownload: () -> Unit,
+    val onOpen: (com.gabi.gabnote.data.dao.PageSearchRow) -> Unit,
+)
+
+/** Título de la sección y, si hace falta, el modelo por descargar o cuánto falta leer. */
+@Composable
+private fun HandwritingHeader(state: HandwritingSearchState) {
+    Column(Modifier.padding(top = 4.dp)) {
+        if (state.pages.isNotEmpty()) SectionTitle("✍️ En lo escrito a mano")
+        when {
+            state.modelReady == false -> Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    "Para buscar también en lo escrito a mano hace falta el reconocimiento de letra en español " +
+                        "(se descarga una sola vez; después funciona sin internet).",
+                    color = Ink, fontSize = 14.sp,
+                )
+                state.error?.let { Text(it, color = Color(0xFFC62828), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                TextButton(onClick = state.onDownload, enabled = !state.downloading) {
+                    Text(if (state.downloading) "Descargando…" else "Descargar el español", color = Accent)
+                }
+            }
+            state.modelReady == true && state.total > 0 && state.indexed < state.total -> Text(
+                "Leídas ${state.indexed} de ${state.total} hojas. Las demás se leen solas cuando GabNote " +
+                    "no está en pantalla o la tablet está cargando.",
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Una hoja encontrada: miniatura, cuaderno, número de hoja y el fragmento con lo buscado en negrita. */
+@Composable
+private fun PageResultRow(row: com.gabi.gabnote.data.dao.PageSearchRow, onOpen: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumbnails = (context.applicationContext as com.gabi.gabnote.GabNoteApp).thumbnails
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.page.id, row.page.updatedAt) {
+        value = runCatching { thumbnails.get(row.page, row.pdfFile, null)?.asImageBitmap() }.getOrNull()
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 48.dp, height = 66.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFFEEF0F5))
+                .border(1.dp, Color(0xFFD3D7E0), RoundedCornerShape(4.dp)),
+        ) {
+            thumb?.let {
+                androidx.compose.foundation.Image(
+                    it, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                "${row.notebookTitle} · Hoja ${row.pageNumber}",
+                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(snippetText(row.snippet), color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 22.sp, color = Muted)
+    }
+}
+
+/** "…la «corriente» eléctrica…" → con lo encontrado en negrita y sin las comillas. */
+private fun snippetText(snippet: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var bold = false
+        for (ch in snippet.replace('\n', ' ')) {
+            when (ch) {
+                '«' -> { pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = Ink)); bold = true }
+                '»' -> if (bold) { pop(); bold = false }
+                else -> append(ch)
+            }
+        }
+        if (bold) pop()
+    }
 
 /** Una etiqueta encontrada: su miniatura, su nombre, el cuaderno y la hoja. */
 @Composable

@@ -154,10 +154,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Etapa 25a: al abrir este cuaderno, ir a esta etiqueta en vez de a la primera hoja. */
     var openAtTag: TagEntity? = null
 
+    /** Etapa 25b: o a esta hoja, marcando esta zona (lo encontrado en lo escrito a mano). */
+    var openAtZone: Pair<Long, RectF?>? = null
+
+    /** Hoja (y zona) donde abrir, si se pidió para este cuaderno. */
+    private fun takeOpenTarget(): Pair<Long, RectF?>? {
+        val tag = openAtTag
+        val zone = openAtZone
+        openAtTag = null
+        openAtZone = null
+        return tag?.let { it.pageId to RectF(it.left, it.top, it.right, it.bottom) } ?: zone
+    }
+
+    /** Va a la hoja [pageId] y marca un momento [zone]. */
+    fun goToZone(pageId: Long, zone: RectF?) {
+        val index = pages.indexOfFirst { it.id == pageId }
+        if (index < 0) return
+        showPage(index)
+        zoneToFlash = zone
+    }
+
     fun open(id: Long) {
         if (notebookId == id) {
-            // Ya estaba abierto (p. ej. al volver de la búsqueda): solo ir a la etiqueta.
-            openAtTag?.takeIf { it.notebookId == id }?.let { openAtTag = null; goToTag(it) }
+            // Ya estaba abierto (p. ej. al volver de la búsqueda): solo ir a la hoja.
+            takeOpenTarget()?.let { (page, zone) -> goToZone(page, zone) }
             return
         }
         commitPendingDelete()
@@ -187,9 +207,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             pages = repository.pagesOf(id)
-            val tag = openAtTag?.takeIf { it.notebookId == id }
-            openAtTag = null
-            if (tag != null && pages.any { it.id == tag.pageId }) goToTag(tag) else showPage(0)
+            val target = takeOpenTarget()
+            if (target != null && pages.any { it.id == target.first }) goToZone(target.first, target.second) else showPage(0)
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }

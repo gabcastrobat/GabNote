@@ -314,3 +314,21 @@ data class TombstoneEntity(
     val kind: SyncKind,
     val deletedAt: Long,
 )
+
+/**
+ * Lo escrito a mano en una hoja, ya reconocido (Etapa 25b), para buscar. Tabla FTS4: el rowid
+ * es el id de la hoja. unicode61 ignora tildes y mayúsculas. [updatedAt] es el de la hoja cuando
+ * se leyó: si la hoja cambió, se vuelve a leer. [segments] (JSON, no se busca en él) guarda cada
+ * línea reconocida con su caja en la hoja, para marcar dónde está la palabra.
+ */
+@androidx.room.Fts4(
+    tokenizer = androidx.room.FtsOptions.TOKENIZER_UNICODE61,
+    notIndexed = ["updatedAt", "segments"],
+)
+@Entity(tableName = "page_text")
+data class PageTextEntity(
+    @PrimaryKey @ColumnInfo(name = "rowid") val pageId: Long,
+    val text: String,
+    val updatedAt: Long,
+    val segments: String,
+)

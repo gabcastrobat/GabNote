@@ -43,9 +43,26 @@ class GabNoteApp : Application() {
         // Etapa 20a: lo que baja de la nube cambia hojas sin subir su updatedAt; esas miniaturas
         // se rehacen. Se escucha antes de arrancar la sincronización para no perder la primera bajada.
         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            sync.remoteChanges.collect { thumbnails.invalidate(it.added.keys + it.removed.keys) }
+            sync.remoteChanges.collect {
+                val pages = it.added.keys + it.removed.keys
+                thumbnails.invalidate(pages)
+                // Etapa 25b: lo que llegó de otro dispositivo no cambia updatedAt: se vuelve a leer.
+                if (pages.isNotEmpty()) database.pageTextDao().invalidate(pages.toList())
+            }
         }
         sync.start()
+        // Etapa 25b: leer lo escrito a mano para buscarlo, solo en segundo plano o cargando.
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                com.gabi.gabnote.ml.HandwritingIndex.appVisible = true
+                com.gabi.gabnote.ml.HandwritingIndex.scheduleCharging(this@GabNoteApp)
+            }
+
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                com.gabi.gabnote.ml.HandwritingIndex.appVisible = false
+                com.gabi.gabnote.ml.HandwritingIndex.scheduleBackground(this@GabNoteApp)
+            }
+        })
         // Etapa 21: backup diario (si hay carpeta elegida).
         com.gabi.gabnote.backup.AutoBackup.schedule(this)
         // Miniaturas de hojas que ya no existen (cuadernos borrados).

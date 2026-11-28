@@ -56,6 +56,11 @@ class MainActivity : ComponentActivity() {
                             editorVm.openAtTag = tag
                             openNotebook = tag.notebookId
                         },
+                        // Etapa 25b: hoja encontrada por lo escrito a mano.
+                        onOpenPage = { notebook, page, zone ->
+                            editorVm.openAtZone = page to zone
+                            openNotebook = notebook
+                        },
                     )
                 } else {
                     EditorScreen(

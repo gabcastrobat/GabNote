@@ -589,6 +589,17 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     fun observeTags(notebookId: Long): Flow<List<TagEntity>> = db.tagDao().observeForNotebook(notebookId)
 
+    /** Etapa 25b: hojas cuyo texto escrito a mano tiene todas las [words] (ya normalizadas). */
+    suspend fun searchPages(words: List<String>): List<com.gabi.gabnote.data.dao.PageSearchRow> {
+        // Solo letras y números: nada que pueda romper la sintaxis de FTS. Cada palabra, como prefijo.
+        val terms = words.map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+        if (terms.isEmpty()) return emptyList()
+        return db.pageTextDao().search(terms.joinToString(" ") { "$it*" })
+    }
+
+    fun observeIndexProgress(): Flow<Pair<Int, Int>> =
+        kotlinx.coroutines.flow.combine(db.pageTextDao().observeIndexedCount(), db.pageTextDao().observePageCount()) { a, b -> a to b }
+
     /** Etapa 25a: todas las etiquetas, para buscarlas desde la biblioteca. */
     fun observeAllTags(): Flow<List<com.gabi.gabnote.data.dao.TagSearchRow>> = db.tagDao().observeAllForSearch()
 

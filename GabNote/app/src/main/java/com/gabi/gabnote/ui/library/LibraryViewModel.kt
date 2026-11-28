@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.collectLatest
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,66 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     val tags: StateFlow<List<com.gabi.gabnote.data.dao.TagSearchRow>> =
         repository.observeAllTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ---- Búsqueda en lo escrito a mano (Etapa 25b) -----------------------------------------------
+
+    /** Hojas cuyo texto escrito a mano tiene lo buscado (se actualiza poco después de escribir). */
+    var pageResults by mutableStateOf<List<com.gabi.gabnote.data.dao.PageSearchRow>>(emptyList())
+        private set
+
+    /** Hojas leídas / hojas en total. */
+    val indexProgress: StateFlow<Pair<Int, Int>> =
+        repository.observeIndexProgress().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0 to 0)
+
+    /** null mientras se averigua; false: falta descargar el modelo de español. */
+    var modelReady by mutableStateOf<Boolean?>(null)
+        private set
+    var downloadingModel by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            modelReady = runCatching { com.gabi.gabnote.ml.Handwriting.isModelReady() }.getOrDefault(false)
+        }
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { query }
+                .debounce(150)
+                .collectLatest { q ->
+                    val words = TitleSearch.words(q)
+                    pageResults = if (words.isEmpty()) emptyList()
+                    else runCatching { repository.searchPages(words) }.getOrDefault(emptyList())
+                }
+        }
+    }
+
+    /** Descarga el modelo de español; después las hojas se leen solas (en segundo plano o cargando). */
+    fun downloadModel() {
+        if (downloadingModel) return
+        downloadingModel = true
+        viewModelScope.launch {
+            try {
+                com.gabi.gabnote.ml.Handwriting.download()
+                modelReady = true
+                com.gabi.gabnote.ml.HandwritingIndex.scheduleBackground(getApplication())
+                com.gabi.gabnote.ml.HandwritingIndex.scheduleCharging(getApplication())
+            } catch (e: Exception) {
+                android.util.Log.e("GabNote", "Descarga del modelo", e)
+                pdfError = null
+                modelError = "No se pudo descargar. Revisa la conexión a internet."
+            } finally {
+                downloadingModel = false
+            }
+        }
+    }
+
+    var modelError by mutableStateOf<String?>(null)
+
+    /** Zona de la hoja donde está lo buscado (para marcarla al abrir). */
+    fun zoneOf(row: com.gabi.gabnote.data.dao.PageSearchRow): android.graphics.RectF? =
+        com.gabi.gabnote.ml.HandwritingIndex.zoneOf(
+            com.gabi.gabnote.ml.HandwritingIndex.segmentsOf(row.segments), TitleSearch.words(query), TitleSearch::normalize,
+        )
 
     /** Resultados de la búsqueda: cuadernos, carpetas y etiquetas cuyo nombre tiene todas las palabras. */
     class SearchResults(

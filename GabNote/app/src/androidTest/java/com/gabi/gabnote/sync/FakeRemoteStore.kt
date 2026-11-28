@@ -18,6 +18,7 @@ class FakeRemoteStore : RemoteStore {
     data class Row<T>(val value: T, val seq: Long)
 
     val notebooks = mutableMapOf<String, Row<NotebookDto>>()
+    val folders = mutableMapOf<String, Row<FolderDto>>()
     val pages = mutableMapOf<String, Row<PageDto>>()
     val elements = mutableMapOf<String, Row<ElementDto>>()
     val tags = mutableMapOf<String, Row<TagDto>>()
@@ -68,9 +69,17 @@ class FakeRemoteStore : RemoteStore {
                 }
                 "ELEMENT" -> elements.remove(d.uid)
                 "TAG" -> tags.remove(d.uid)
+                "FOLDER" -> folders.remove(d.uid)
             }
         }
         fun dead(vararg uids: String) = uids.any { it in tombstones }
+        for (f in batch.folders) {
+            if (dead(f.uid)) { skipped += f.uid; continue }
+            val old = folders[f.uid]?.value
+            if (old == null || old.updatedAt < f.updatedAt || (old.updatedAt == f.updatedAt && old != f)) {
+                folders[f.uid] = Row(f, ++seq); written++
+            }
+        }
         for (n in batch.notebooks) {
             if (dead(n.uid)) { skipped += n.uid; continue }
             val old = notebooks[n.uid]?.value
@@ -105,11 +114,12 @@ class FakeRemoteStore : RemoteStore {
             throw RemoteException.Network(IOException("red cortada en la bajada (simulada)"))
         }
         val json = kotlinx.serialization.json.Json
-        val all = (notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
+        val all = (folders.values + notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
             .filter { it.seq > cursor.seq }.sortedBy { it.seq }
         val page = all.take(limit)
         val items = page.map { row ->
             when (val v = row.value) {
+                is FolderDto -> RemoteItem("FOLDER", json.encodeToJsonElement(FolderDto.serializer(), v).jsonObject)
                 is NotebookDto -> RemoteItem("NOTEBOOK", json.encodeToJsonElement(NotebookDto.serializer(), v).jsonObject)
                 is PageDto -> RemoteItem("PAGE", json.encodeToJsonElement(PageDto.serializer(), v).jsonObject)
                 is ElementDto -> RemoteItem("ELEMENT", json.encodeToJsonElement(ElementDto.serializer(), v).jsonObject)

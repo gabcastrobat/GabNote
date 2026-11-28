@@ -28,6 +28,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
 @Database(
     entities = [
         NotebookEntity::class,
+        com.gabi.gabnote.data.entity.FolderEntity::class,
         PageEntity::class,
         ElementEntity::class,
         StrokeDataEntity::class,
@@ -50,6 +51,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
     // v6 (Etapa 17) solo agrega la tabla file_outbox.
     // v7 (Etapa 18) solo agrega sync_inbox y sync_state.
     // v8 (Etapa 22) agrega boxWidth y bold a text_data (0 en los textos embellecidos de antes).
+    // v9 (Etapa 24) agrega la tabla folder y notebook.folderId/favorite (null y 0 en lo de antes).
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -57,6 +59,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -67,10 +70,11 @@ abstract class GabNoteDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao
     abstract fun syncApplyDao(): SyncApplyDao
     abstract fun restoreDao(): com.gabi.gabnote.data.dao.RestoreDao
+    abstract fun folderDao(): com.gabi.gabnote.data.dao.FolderDao
 
     companion object {
         /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
-        const val VERSION = 8
+        const val VERSION = 9
 
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")

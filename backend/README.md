@@ -6,7 +6,7 @@ Proyecto Neon `gabnote` (`dawn-feather-64396784`), región `aws-us-east-1`, rama
 |---|---|
 | Neon Auth (Managed Better Auth) | correo y contraseña; la app guarda la cookie de sesión y pide un JWT (15 min) a `GET /get-session` |
 | Data API (PostgREST) | `POST /rpc/sync_push` para subir lotes; lectura de tablas con RLS |
-| `sql/` | esquema versionado: tablas `notebook`, `page`, `element`, `tag`, `tombstone`, todas con `user_id` y RLS |
+| `sql/` | esquema versionado: tablas `folder` (Etapa 24), `notebook`, `page`, `element`, `tag`, `tombstone`, todas con `user_id` y RLS |
 | `functions/files` | Function (Node 24) que verifica el JWT y firma URLs de subida/bajada del bucket privado `gabnote-files` |
 
 Las llaves de S3 y la cadena de conexión nunca van en el repo ni en el APK: viven en Neon y en
@@ -18,6 +18,7 @@ Las llaves de S3 y la cadena de conexión nunca van en el repo ni en el APK: viv
 neon login                       # una vez
 neon link --project-id dawn-feather-64396784 --branch main
 npm install
+node scripts/dryrun.mjs 006_folders.sql  # prueba una migración y la deshace (ROLLBACK)
 npm run migrate                  # aplica los sql/NNN_*.sql que falten
 neon data-api refresh-schema     # después de cambiar el esquema
 neon functions deploy files --src functions/files --runtime nodejs24

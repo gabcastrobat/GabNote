@@ -24,6 +24,23 @@ data class NotebookEntity(
     @ColumnInfo(defaultValue = "NULL") val pdfFile: String? = null,
     /** Id global para sincronizar (Etapa 15). */
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+    /** Etapa 24: carpeta donde está (null = raíz). Sin llave foránea: una carpeta borrada = raíz. */
+    @ColumnInfo(defaultValue = "NULL", index = true) val folderId: Long? = null,
+    /** Etapa 24: marcado con estrella (va arriba de todo). */
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+)
+
+/** Carpeta de la biblioteca (Etapa 24): un solo nivel, con nombre y color. */
+@Entity(tableName = "folder", indices = [Index(value = ["uid"], unique = true)])
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Color en ARGB. */
+    val color: Int,
+    val sortOrder: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 /** Hoja de un cuaderno. El tamaño está en unidades de la hoja, no en píxeles de pantalla. */
@@ -240,7 +257,7 @@ data class TextDataEntity(
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER }
 
 enum class SyncOp { UPSERT, DELETE }
 

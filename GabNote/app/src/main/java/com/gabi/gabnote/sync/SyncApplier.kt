@@ -37,11 +37,15 @@ class RemoteChanges {
     val added = HashMap<Long, MutableSet<Long>>()
     val removed = HashMap<Long, MutableSet<Long>>()
 
-    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty()
+    /** Etapa 24: se borró una carpeta (la biblioteca se actualiza sola con Room). */
+    var foldersChanged = false
+
+    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged
 
     fun merge(other: RemoteChanges) {
         notebooks += other.notebooks
         deletedNotebooks += other.deletedNotebooks
+        foldersChanged = foldersChanged || other.foldersChanged
         other.added.forEach { (k, v) -> added.getOrPut(k) { HashSet() } += v }
         other.removed.forEach { (k, v) -> removed.getOrPut(k) { HashSet() } += v }
     }
@@ -106,6 +110,7 @@ class SyncApplier(
                 val body = json.parseToJsonElement(row.body) as JsonObject
                 val finished = when (row.kind) {
                     "DELETE" -> applyDelete(body, changes)
+                    "FOLDER" -> applyFolder(body)
                     "NOTEBOOK" -> applyNotebook(body, changes)
                     "PAGE" -> applyPage(body, changes)
                     "ELEMENT" -> applyElement(body, changes)
@@ -127,7 +132,9 @@ class SyncApplier(
     private suspend fun applyDelete(b: JsonObject, changes: RemoteChanges): Boolean {
         val uid = b.str("uid")
         val kind = b.str("kind")
-        dao.insertTombstone(TombstoneEntity(uid, SyncKind.valueOf(kind), b.long("deleted_at")))
+        // Un tipo que esta versión no conoce (de una versión más nueva): se ignora.
+        val syncKind = runCatching { SyncKind.valueOf(kind) }.getOrNull() ?: return true
+        dao.insertTombstone(TombstoneEntity(uid, syncKind, b.long("deleted_at")))
         dao.dropOutbox(uid) // ya no hay nada que subir de esto
         when (kind) {
             "NOTEBOOK" -> dao.notebook(uid)?.let { nb ->
@@ -145,6 +152,12 @@ class SyncApplier(
                 changes.removed.getOrPut(e.pageId) { HashSet() } += e.id
             }
             "TAG" -> dao.tag(uid)?.let { dao.deleteTag(it.id) }
+            // Etapa 24: los cuadernos de una carpeta borrada quedan en la raíz.
+            "FOLDER" -> dao.folder(uid)?.let { f ->
+                dao.clearFolder(f.id)
+                dao.deleteFolder(f.id)
+                changes.foldersChanged = true
+            }
         }
         return true
     }
@@ -157,23 +170,51 @@ class SyncApplier(
         dao.deleteElement(id)
     }
 
+    /** Carpeta (Etapa 24): como un cuaderno, gana el updated_at más reciente. */
+    private suspend fun applyFolder(b: JsonObject): Boolean {
+        val f = json.decodeFromJsonElement(FolderDto.serializer(), b)
+        if (dao.tombstonedCount(listOf(f.uid)) > 0) return true
+        val local = dao.folder(f.uid)
+        if (local == null) {
+            dao.insertFolder(
+                com.gabi.gabnote.data.entity.FolderEntity(
+                    name = f.name, color = f.color, sortOrder = f.sortOrder, createdAt = f.createdAt,
+                    updatedAt = f.updatedAt, uid = f.uid,
+                )
+            )
+            return true
+        }
+        val localPending = dao.pendingUpsert(SyncKind.FOLDER.name, f.uid) > 0
+        if (localPending && local.updatedAt >= f.updatedAt) return true
+        if (local.name != f.name || local.color != f.color || local.sortOrder != f.sortOrder) {
+            dao.updateFolder(local.id, f.name, f.color, f.sortOrder, f.updatedAt)
+        }
+        return true
+    }
+
     private suspend fun applyNotebook(b: JsonObject, changes: RemoteChanges): Boolean {
         val n = json.decodeFromJsonElement(NotebookDto.serializer(), b)
         if (dao.tombstonedCount(listOf(n.uid)) > 0) return true
+        // Etapa 24: su carpeta. Si todavía no llegó, espera; si se borró, va a la raíz.
+        val folderId = n.folderUid?.let { fu ->
+            dao.folder(fu)?.id ?: if (dao.tombstonedCount(listOf(fu)) > 0) null else return false
+        }
         val local = dao.notebook(n.uid)
         if (local == null) {
             dao.insertNotebook(
                 NotebookEntity(
                     title = n.title, coverColor = n.coverColor, sortOrder = n.sortOrder, createdAt = n.createdAt,
-                    updatedAt = n.updatedAt, pdfFile = n.pdfFile, uid = n.uid,
+                    updatedAt = n.updatedAt, pdfFile = n.pdfFile, uid = n.uid, folderId = folderId, favorite = n.favorite,
                 )
             )
             return true
         }
         val localPending = dao.pendingUpsert(SyncKind.NOTEBOOK.name, n.uid) > 0
         if (localPending && local.updatedAt >= n.updatedAt) return true // gana el cambio local, que se subirá
-        if (local.title != n.title || local.coverColor != n.coverColor || local.sortOrder != n.sortOrder || local.pdfFile != n.pdfFile) {
-            dao.updateNotebook(local.id, n.title, n.coverColor, n.sortOrder, n.pdfFile, n.updatedAt)
+        if (local.title != n.title || local.coverColor != n.coverColor || local.sortOrder != n.sortOrder ||
+            local.pdfFile != n.pdfFile || local.folderId != folderId || local.favorite != n.favorite
+        ) {
+            dao.updateNotebook(local.id, n.title, n.coverColor, n.sortOrder, n.pdfFile, folderId, n.favorite, n.updatedAt)
             changes.notebooks += local.id
         }
         return true

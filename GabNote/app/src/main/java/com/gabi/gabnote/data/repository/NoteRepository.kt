@@ -130,7 +130,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
     fun observeNotebooks(): Flow<List<NotebookSummary>> = db.notebookDao().observeSummaries()
 
     /** Crea el cuaderno con su primera hoja en el formato elegido. Devuelve su id. */
-    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate): Long = run {
+    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -139,6 +139,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 sortOrder = db.notebookDao().minSortOrder() - 1, // los nuevos, arriba
                 createdAt = now,
                 updatedAt = now,
+                folderId = folderId,
             )
             val id = db.notebookDao().insert(notebook)
             val page = newPage(id, 0.0, template, now)
@@ -153,7 +154,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
      * Cuaderno hecho con un PDF ya copiado a la app ([file], en filesDir/pdf): una hoja por
      * página, con la página de fondo. Devuelve su id.
      */
-    suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int): Long = run {
+    suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -163,6 +164,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 createdAt = now,
                 updatedAt = now,
                 pdfFile = file,
+                folderId = folderId,
             )
             val id = db.notebookDao().insert(notebook)
             val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK, now).copy(pdfPage = i) }
@@ -184,8 +186,74 @@ class NoteRepository(private val db: GabNoteDatabase) {
         }
     }
 
-    fun deleteNotebook(context: Context, id: Long) = enqueue {
-        val notebook = db.notebookDao().get(id) ?: return@enqueue
+    fun deleteNotebook(context: Context, id: Long) = enqueue { deleteNotebookNow(context, id) }
+
+    // ---- Carpetas y favoritos (Etapa 24) ---------------------------------------------------------
+
+    fun observeFolders(): Flow<List<com.gabi.gabnote.data.entity.FolderEntity>> = db.folderDao().observeAll()
+
+    suspend fun createFolder(name: String, color: Int): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val folder = com.gabi.gabnote.data.entity.FolderEntity(
+                name = name, color = color, sortOrder = db.folderDao().maxSortOrder() + 1, createdAt = now, updatedAt = now,
+            )
+            val id = db.folderDao().insert(folder)
+            recordUpserts(SyncKind.FOLDER, listOf(folder.uid), now)
+            id
+        }
+    }
+
+    fun updateFolder(id: Long, name: String, color: Int) = enqueue {
+        db.withTransaction {
+            val folder = db.folderDao().get(id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            db.folderDao().update(id, name, color, now)
+            recordUpserts(SyncKind.FOLDER, listOf(folder.uid), now)
+        }
+    }
+
+    /**
+     * Borra la carpeta. Sus cuadernos pasan a la raíz o, con [deleteNotebooks], se borran con todo
+     * lo que tienen.
+     */
+    fun deleteFolder(context: Context, id: Long, deleteNotebooks: Boolean) = enqueue {
+        val folder = db.folderDao().get(id) ?: return@enqueue
+        val notebooks = db.notebookDao().idsInFolder(id)
+        if (deleteNotebooks) {
+            for (nb in notebooks) deleteNotebookNow(context, nb)
+        }
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            if (!deleteNotebooks) {
+                for (nb in notebooks) db.notebookDao().setFolder(nb, null, now)
+                recordUpserts(SyncKind.NOTEBOOK, notebooks.mapNotNull { db.notebookDao().uidOf(it) }, now)
+            }
+            db.folderDao().delete(id)
+            recordDeletes(SyncKind.FOLDER, listOf(folder.uid), now)
+        }
+    }
+
+    /** Mueve el cuaderno a la carpeta [folderId] (null = raíz). */
+    fun moveNotebook(id: Long, folderId: Long?) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setFolder(id, folderId, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    fun setFavorite(id: Long, favorite: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setFavorite(id, favorite, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Borra el cuaderno ya, dentro de la cola de escritura. */
+    private suspend fun deleteNotebookNow(context: Context, id: Long) {
+        val notebook = db.notebookDao().get(id) ?: return
         val pdf = notebook.pdfFile
         val pdfUnused = db.withTransaction {
             db.notebookDao().deleteWithContent(id)

@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.dao.NotebookSummary
+import com.gabi.gabnote.data.entity.FolderEntity
+import androidx.compose.runtime.LaunchedEffect
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.ui.account.AccountButton
 import com.gabi.gabnote.ui.account.InitialUploadCard
@@ -64,16 +66,67 @@ private val Ink = Color(0xFF1F2330)
 private val Muted = Color(0xFF6B7180)
 private val Accent = Color(0xFF3F51B5)
 
-/** Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. */
+/** Lo que se puede hacer con un cuaderno desde la biblioteca. */
+private class NotebookActions(
+    val open: () -> Unit,
+    val rename: () -> Unit,
+    val delete: () -> Unit,
+    /** Etapa 24. */
+    val move: () -> Unit,
+    val toggleFavorite: () -> Unit,
+)
+
+/**
+ * Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. Desde la Etapa 24, con
+ * carpetas de un nivel, favoritos arriba de todo y orden elegible.
+ */
 @Composable
 fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}, onSettings: () -> Unit = {}) {
     val notebooks by vm.notebooks.collectAsState()
+    val loadedFolders by vm.folders.collectAsState()
+    val folders = loadedFolders.orEmpty()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<NotebookSummary?>(null) }
     var deleting by remember { mutableStateOf<NotebookSummary?>(null) }
+    // Etapa 24: carpetas.
+    var moving by remember { mutableStateOf<NotebookSummary?>(null) }
+    var newFolder by remember { mutableStateOf(false) }
+    var moveIntoNewFolder by remember { mutableStateOf<NotebookSummary?>(null) }
+    var editingFolder by remember { mutableStateOf<FolderEntity?>(null) }
+    var deletingFolder by remember { mutableStateOf<FolderEntity?>(null) }
     // 📄 Selector de archivos de Android (ACTION_OPEN_DOCUMENT), solo PDF.
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openPdf(uri, onOpen)
+    }
+
+    val all = notebooks.orEmpty()
+    val counts = all.groupingBy { it.folderId }.eachCount()
+    val openFolder = vm.openFolder?.let { id -> folders.firstOrNull { it.id == id } }
+    // La carpeta abierta se borró (aquí o en otro dispositivo): de vuelta a la raíz.
+    LaunchedEffect(vm.openFolder, loadedFolders) {
+        if (vm.openFolder != null && loadedFolders != null && openFolder == null) vm.openFolder = null
+    }
+    androidx.activity.compose.BackHandler(enabled = vm.openFolder != null) { vm.openFolder = null }
+
+    // Lo que se muestra: en la raíz, favoritos, carpetas y los cuadernos sin carpeta; dentro de
+    // una carpeta, sus cuadernos (los favoritos primero).
+    val favorites = if (openFolder == null) vm.sorted(all.filter { it.favorite }) else emptyList()
+    val shownFolders = if (openFolder == null) folders else emptyList()
+    val shownNotebooks = if (openFolder == null) vm.sorted(all.filter { !it.favorite && it.folderId == null })
+    else vm.sorted(all.filter { it.folderId == openFolder.id }).sortedBy { !it.favorite }
+    val showTitles = openFolder == null && (favorites.isNotEmpty() || shownFolders.isNotEmpty())
+
+    fun actions(nb: NotebookSummary) = NotebookActions(
+        open = { onOpen(nb.id) },
+        rename = { renaming = nb },
+        delete = { deleting = nb },
+        move = { moving = nb },
+        toggleFavorite = { vm.setFavorite(nb.id, !nb.favorite) },
+    )
+    val pickPdfAction = {
+        runCatching { pickPdf.launch(arrayOf("application/pdf")) }
+            .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
+        Unit
     }
 
     // Etapa 19: en el celular, una columna con filas compactas.
@@ -85,18 +138,30 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             .statusBarsPadding(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Cuadernos",
-                fontSize = if (compact) 24.sp else 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-                modifier = Modifier.weight(1f).padding(
-                    start = if (compact) 16.dp else 32.dp, top = if (compact) 16.dp else 28.dp, bottom = 8.dp,
+            Row(
+                Modifier.weight(1f).padding(
+                    start = if (compact) 8.dp else 24.dp, top = if (compact) 12.dp else 24.dp, bottom = 8.dp,
                 ),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (openFolder != null) {
+                    TextButton(onClick = { vm.openFolder = null }) { Text("←", fontSize = 24.sp, color = Ink) }
+                }
+                Text(
+                    text = openFolder?.let { "📁 ${it.name}" } ?: "Cuadernos",
+                    fontSize = if (compact) 24.sp else 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = if (openFolder == null) 8.dp else 0.dp),
+                )
+            }
+            // Etapa 24: orden.
+            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort) }
             // Etapa 16: cuenta para sincronizar.
             // Etapa 18: estado de la sincronización.
-            Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
+            if (!compact) Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
             Box(Modifier.padding(top = 20.dp)) { AccountButton(onClick = onAccount) }
             // Etapa 21: ajustes (backup y restaurar).
             Box(Modifier.padding(top = 20.dp, end = if (compact) 8.dp else 24.dp)) {
@@ -111,25 +176,27 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                item {
+                item(key = "actions") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactAction("+  Nuevo cuaderno", Modifier.weight(1f)) { creating = true }
-                        CompactAction(if (vm.openingPdf) "Abriendo PDF…" else "📄  Abrir PDF", Modifier.weight(1f)) {
-                            if (!vm.openingPdf) {
-                                runCatching { pickPdf.launch(arrayOf("application/pdf")) }
-                                    .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
-                            }
+                        CompactAction("+  Cuaderno", Modifier.weight(1f)) { creating = true }
+                        CompactAction(if (vm.openingPdf) "Abriendo…" else "📄  PDF", Modifier.weight(1f)) {
+                            if (!vm.openingPdf) pickPdfAction()
                         }
+                        if (openFolder == null) CompactAction("📁  Carpeta", Modifier.weight(1f)) { newFolder = true }
                     }
                 }
-                lazyItems(notebooks.orEmpty(), key = { it.id }) { notebook ->
-                    NotebookRow(
-                        notebook = notebook,
-                        onOpen = { onOpen(notebook.id) },
-                        onRename = { renaming = notebook },
-                        onDelete = { deleting = notebook },
-                    )
+                if (favorites.isNotEmpty()) {
+                    item(key = "h-fav") { SectionTitle("⭐ Favoritos") }
+                    lazyItems(favorites, key = { "fav-${it.id}" }) { NotebookRow(it, actions(it)) }
                 }
+                if (shownFolders.isNotEmpty()) {
+                    item(key = "h-folders") { SectionTitle("Carpetas") }
+                    lazyItems(shownFolders, key = { "f-${it.id}" }) { f ->
+                        FolderRow(f, counts[f.id] ?: 0, { vm.openFolder = f.id }, { editingFolder = f }, { deletingFolder = f })
+                    }
+                }
+                if (showTitles && shownNotebooks.isNotEmpty()) item(key = "h-nb") { SectionTitle("Cuadernos") }
+                lazyItems(shownNotebooks, key = { "nb-${it.id}" }) { NotebookRow(it, actions(it)) }
             }
         } else LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 180.dp),
@@ -138,21 +205,23 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item { NewNotebookCard(onClick = { creating = true }) }
-            item {
-                OpenPdfCard(busy = vm.openingPdf, onClick = {
-                    runCatching { pickPdf.launch(arrayOf("application/pdf")) }
-                        .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
-                })
+            item(key = "new") { NewNotebookCard(onClick = { creating = true }) }
+            item(key = "pdf") { OpenPdfCard(busy = vm.openingPdf, onClick = pickPdfAction) }
+            if (openFolder == null) item(key = "new-folder") { NewFolderCard(onClick = { newFolder = true }) }
+            val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+                { androidx.compose.foundation.lazy.grid.GridItemSpan(it.maxLineSpan) }
+            if (favorites.isNotEmpty()) {
+                item(key = "h-fav", span = full) { SectionTitle("⭐ Favoritos") }
+                items(favorites, key = { "fav-${it.id}" }) { NotebookCard(it, actions(it)) }
             }
-            items(notebooks.orEmpty(), key = { it.id }) { notebook ->
-                NotebookCard(
-                    notebook = notebook,
-                    onOpen = { onOpen(notebook.id) },
-                    onRename = { renaming = notebook },
-                    onDelete = { deleting = notebook },
-                )
+            if (shownFolders.isNotEmpty()) {
+                item(key = "h-folders", span = full) { SectionTitle("Carpetas") }
+                items(shownFolders, key = { "f-${it.id}" }) { f ->
+                    FolderCard(f, counts[f.id] ?: 0, { vm.openFolder = f.id }, { editingFolder = f }, { deletingFolder = f })
+                }
             }
+            if (showTitles && shownNotebooks.isNotEmpty()) item(key = "h-nb", span = full) { SectionTitle("Cuadernos") }
+            items(shownNotebooks, key = { "nb-${it.id}" }) { NotebookCard(it, actions(it)) }
         }
     }
 
@@ -200,6 +269,95 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
+    }
+    // ---- Etapa 24 -----------------------------------------------------------------------------
+    moving?.let { nb ->
+        MoveDialog(
+            notebookTitle = nb.title,
+            current = nb.folderId,
+            folders = folders,
+            onDismiss = { moving = null },
+            onMove = { target ->
+                vm.moveNotebook(nb.id, target)
+                moving = null
+            },
+            onNewFolder = {
+                moveIntoNewFolder = nb
+                moving = null
+                newFolder = true
+            },
+        )
+    }
+    if (newFolder) {
+        FolderDialog(
+            title = "Nueva carpeta",
+            initialName = "",
+            initialColor = CoverColors[folders.size % CoverColors.size],
+            confirm = "Crear",
+            onDismiss = { newFolder = false; moveIntoNewFolder = null },
+            onDone = { name, color ->
+                val nb = moveIntoNewFolder
+                newFolder = false
+                moveIntoNewFolder = null
+                vm.createFolder(name, color) { id -> if (nb != null) vm.moveNotebook(nb.id, id) }
+            },
+        )
+    }
+    editingFolder?.let { f ->
+        FolderDialog(
+            title = "Carpeta",
+            initialName = f.name,
+            initialColor = f.color,
+            confirm = "Guardar",
+            onDismiss = { editingFolder = null },
+            onDone = { name, color ->
+                vm.updateFolder(f.id, name, color)
+                editingFolder = null
+            },
+        )
+    }
+    deletingFolder?.let { f ->
+        DeleteFolderDialog(
+            folder = f,
+            count = counts[f.id] ?: 0,
+            onDismiss = { deletingFolder = null },
+            onDelete = { deleteNotebooks ->
+                vm.deleteFolder(f.id, deleteNotebooks)
+                deletingFolder = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun NewFolderCard(onClick: () -> Unit) {
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.75f)
+                .clip(RoundedCornerShape(14.dp))
+                .border(2.dp, Color(0xFFC5CAD6), RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("📁", fontSize = 44.sp)
+        }
+        Text("Nueva carpeta", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+/** Menú de un cuaderno: renombrar, mover, estrella y borrar. */
+@Composable
+private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActions, onDismiss: () -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("Renombrar") }, onClick = { onDismiss(); actions.rename() })
+        DropdownMenuItem(text = { Text("Mover a carpeta…") }, onClick = { onDismiss(); actions.move() })
+        DropdownMenuItem(
+            text = { Text(if (favorite) "☆ Quitar de favoritos" else "⭐ Agregar a favoritos") },
+            onClick = { onDismiss(); actions.toggleFavorite() },
+        )
+        DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { onDismiss(); actions.delete() })
     }
 }
 
@@ -253,12 +411,8 @@ private fun OpenPdfCard(busy: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotebookCard(
-    notebook: NotebookSummary,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
+    val onOpen = actions.open
     var menuOpen by remember { mutableStateOf(false) }
     Column {
         Box(
@@ -276,6 +430,8 @@ private fun NotebookCard(
                     .fillMaxHeight()
                     .background(Color.Black.copy(alpha = 0.15f)),
             )
+            // Etapa 24: favorito.
+            if (notebook.favorite) Text("⭐", fontSize = 22.sp, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
             // Etiqueta de la portada
             Box(
                 Modifier
@@ -315,13 +471,7 @@ private fun NotebookCard(
                         .clickable { menuOpen = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menuOpen = false; onRename() })
-                    DropdownMenuItem(
-                        text = { Text("Borrar", color = Color(0xFFC62828)) },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
-                }
+                NotebookMenu(menuOpen, notebook.favorite, actions) { menuOpen = false }
             }
         }
     }
@@ -482,12 +632,8 @@ private fun CompactAction(text: String, modifier: Modifier = Modifier, onClick: 
 /** Un cuaderno en una fila: portada chica, título, hojas y fecha. Mantener presionado: menú. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotebookRow(
-    notebook: NotebookSummary,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
+    val onOpen = actions.open
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -513,7 +659,10 @@ private fun NotebookRow(
                 .weight(1f)
                 .padding(horizontal = 12.dp),
         ) {
-            Text(notebook.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (notebook.favorite) "⭐ " else "") + notebook.title,
+                color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             val pages = if (notebook.pageCount == 1) "1 hoja" else "${notebook.pageCount} hojas"
             val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(notebook.updatedAt))
             Text("$pages · $date", color = Muted, fontSize = 13.sp, maxLines = 1)
@@ -528,13 +677,7 @@ private fun NotebookRow(
                     .clickable { menuOpen = true }
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menuOpen = false; onRename() })
-                DropdownMenuItem(
-                    text = { Text("Borrar", color = Color(0xFFC62828)) },
-                    onClick = { menuOpen = false; onDelete() },
-                )
-            }
+            NotebookMenu(menuOpen, notebook.favorite, actions) { menuOpen = false }
         }
     }
 }

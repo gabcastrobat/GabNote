@@ -44,6 +44,9 @@ interface SyncApplyDao {
     @Query("SELECT * FROM notebook WHERE uid = :uid")
     suspend fun notebook(uid: String): NotebookEntity?
 
+    @Query("SELECT * FROM folder WHERE uid = :uid")
+    suspend fun folder(uid: String): com.gabi.gabnote.data.entity.FolderEntity?
+
     @Query("SELECT * FROM page WHERE uid = :uid")
     suspend fun page(uid: String): PageEntity?
 
@@ -69,9 +72,31 @@ interface SyncApplyDao {
 
     @Query(
         "UPDATE notebook SET title = :title, coverColor = :coverColor, sortOrder = :sortOrder, " +
-            "pdfFile = :pdfFile, updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+            "pdfFile = :pdfFile, folderId = :folderId, favorite = :favorite, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
     )
-    suspend fun updateNotebook(id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, updatedAt: Long)
+    suspend fun updateNotebook(
+        id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, folderId: Long?,
+        favorite: Boolean, updatedAt: Long,
+    )
+
+    // ---- Carpetas (Etapa 24) -------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertFolder(row: com.gabi.gabnote.data.entity.FolderEntity): Long
+
+    @Query(
+        "UPDATE folder SET name = :name, color = :color, sortOrder = :sortOrder, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateFolder(id: Long, name: String, color: Int, sortOrder: Int, updatedAt: Long)
+
+    @Query("DELETE FROM folder WHERE id = :id")
+    suspend fun deleteFolder(id: Long)
+
+    /** Sus cuadernos pasan a la raíz (sin subirlo: en la nube ya apuntan a una carpeta borrada). */
+    @Query("UPDATE notebook SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolder(folderId: Long)
 
     @Insert
     suspend fun insertPage(row: PageEntity): Long

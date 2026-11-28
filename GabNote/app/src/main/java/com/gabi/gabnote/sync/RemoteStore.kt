@@ -51,10 +51,24 @@ data class PushBatch(
     val elements: List<ElementDto> = emptyList(),
     val tags: List<TagDto> = emptyList(),
     val deletes: List<DeleteDto> = emptyList(),
+    /** Etapa 24. */
+    val folders: List<FolderDto> = emptyList(),
 ) {
-    fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() && deletes.isEmpty()
-    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size
+    fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
+        deletes.isEmpty() && folders.isEmpty()
+    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size
 }
+
+/** Carpeta de la biblioteca (Etapa 24). */
+@Serializable
+data class FolderDto(
+    val uid: String,
+    val name: String,
+    val color: Int,
+    @SerialName("sort_order") val sortOrder: Int,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
 
 @Serializable
 data class PushResult(val written: Int = 0, val skipped: List<String> = emptyList())
@@ -68,6 +82,9 @@ data class NotebookDto(
     @SerialName("pdf_file") val pdfFile: String?,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long,
+    /** Etapa 24: uid de su carpeta (null = raíz) y estrella. */
+    @SerialName("folder_uid") val folderUid: String? = null,
+    val favorite: Boolean = false,
 )
 
 @Serializable

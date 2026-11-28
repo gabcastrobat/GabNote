@@ -1,0 +1,41 @@
+// Prueba una migración sin guardarla: la aplica en una transacción, sube y baja una carpeta
+// como el usuario dueño de los datos, y al final hace ROLLBACK. Uso: node scripts/dryrun.mjs 006_folders.sql
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+import { databaseUrl } from './migrate.mjs';
+
+const file = process.argv[2];
+const sql = readFileSync(new URL(`../sql/${file}`, import.meta.url), 'utf8');
+const c = new pg.Client({ connectionString: databaseUrl() });
+await c.connect();
+try {
+  await c.query('begin');
+  await c.query(sql);
+  console.log('migración aplicada (dentro de la transacción)');
+  const user = (await c.query('select user_id from notebook limit 1')).rows[0]?.user_id;
+  await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: user, role: 'authenticated' })]);
+  await c.query('set local role authenticated');
+  const f = '00000000-0000-4000-8000-000000000024';
+  const push = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({
+    folders: [{ uid: f, name: 'Prueba', color: 1, sort_order: 0, created_at: 1, updated_at: 1 }],
+  })]);
+  console.log('push carpeta:', JSON.stringify(push.rows[0].r));
+  const nb = (await c.query('select uid, title, updated_at, folder_uid, favorite from notebook limit 1')).rows[0];
+  console.log('cuaderno antes:', nb);
+  const push2 = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({
+    notebooks: [{ ...(await c.query('select uid, title, cover_color, sort_order, pdf_file, created_at from notebook where uid=$1', [nb.uid])).rows[0],
+      updated_at: Number(nb.updated_at) + 1, folder_uid: f, favorite: true }],
+  })]);
+  console.log('push cuaderno en carpeta:', JSON.stringify(push2.rows[0].r));
+  console.log('cuaderno después:', (await c.query('select title, folder_uid, favorite from notebook where uid=$1', [nb.uid])).rows[0]);
+  const pull = await c.query(`select sync_pull('0', 0, 1000) r`);
+  const items = pull.rows[0].r.items;
+  console.log('pull:', items.length, 'filas;', 'FOLDER:', items.filter(i => i.k === 'FOLDER').length,
+    '; cuaderno con folder_uid:', items.some(i => i.k === 'NOTEBOOK' && i.b.folder_uid === f));
+  const del = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: f, kind: 'FOLDER', deleted_at: 2 }] })]);
+  console.log('borrar carpeta:', JSON.stringify(del.rows[0].r), '; quedan carpetas:', (await c.query('select count(*) from folder')).rows[0].count);
+} finally {
+  await c.query('rollback');
+  await c.end();
+  console.log('ROLLBACK: nada quedó guardado');
+}

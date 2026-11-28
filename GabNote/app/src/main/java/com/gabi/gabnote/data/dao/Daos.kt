@@ -31,6 +31,10 @@ class NotebookSummary(
     val pageCount: Int,
     /** Hecho con un PDF. */
     val isPdf: Boolean,
+    val createdAt: Long = 0,
+    /** Etapa 24: carpeta (null = raíz) y estrella. */
+    val folderId: Long? = null,
+    val favorite: Boolean = false,
 )
 
 @Dao
@@ -38,7 +42,9 @@ interface NotebookDao {
     @Query(
         "SELECT n.id, n.title, n.coverColor, n.updatedAt, " +
             "(SELECT COUNT(*) FROM page p WHERE p.notebookId = n.id) AS pageCount, " +
-            "(n.pdfFile IS NOT NULL) AS isPdf " +
+            "(n.pdfFile IS NOT NULL) AS isPdf, n.createdAt, " +
+            // Una carpeta que ya no existe (borrada en otro dispositivo) cuenta como raíz.
+            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite " +
             "FROM notebook n ORDER BY n.sortOrder"
     )
     fun observeSummaries(): Flow<List<NotebookSummary>>
@@ -67,6 +73,17 @@ interface NotebookDao {
 
     @Query("UPDATE notebook SET updatedAt = :now WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
+
+    // ---- Carpetas y favoritos (Etapa 24) -------------------------------------------------------
+
+    @Query("UPDATE notebook SET folderId = :folderId, updatedAt = :now WHERE id = :id")
+    suspend fun setFolder(id: Long, folderId: Long?, now: Long)
+
+    @Query("UPDATE notebook SET favorite = :favorite, updatedAt = :now WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
+
+    @Query("SELECT id FROM notebook WHERE folderId = :folderId")
+    suspend fun idsInFolder(folderId: Long): List<Long>
 
     /** Borra el cuaderno con todas sus hojas y elementos, en orden de hijos a padre. */
     @Transaction
@@ -115,6 +132,28 @@ interface NotebookDao {
     suspend fun deletePagesOf(notebookId: Long)
 
     @Query("DELETE FROM notebook WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+/** Carpetas de la biblioteca (Etapa 24). */
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folder ORDER BY sortOrder, name")
+    fun observeAll(): Flow<List<com.gabi.gabnote.data.entity.FolderEntity>>
+
+    @Query("SELECT * FROM folder WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.FolderEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM folder")
+    suspend fun maxSortOrder(): Int
+
+    @Insert
+    suspend fun insert(folder: com.gabi.gabnote.data.entity.FolderEntity): Long
+
+    @Query("UPDATE folder SET name = :name, color = :color, updatedAt = :now WHERE id = :id")
+    suspend fun update(id: Long, name: String, color: Int, now: Long)
+
+    @Query("DELETE FROM folder WHERE id = :id")
     suspend fun delete(id: Long)
 }
 
@@ -386,8 +425,15 @@ interface SyncDao {
 
     // ---- Lo que se sube, leído por uid con los uid de sus padres ----------------------------
 
-    @Query("SELECT * FROM notebook WHERE uid IN (:uids)")
-    suspend fun notebooksByUid(uids: List<String>): List<NotebookEntity>
+    /** Con el uid de su carpeta (null si está en la raíz o la carpeta ya no existe). */
+    @Query(
+        "SELECT n.*, f.uid AS folderUid FROM notebook n LEFT JOIN folder f ON f.id = n.folderId " +
+            "WHERE n.uid IN (:uids)"
+    )
+    suspend fun notebooksByUid(uids: List<String>): List<NotebookSyncRow>
+
+    @Query("SELECT * FROM folder WHERE uid IN (:uids)")
+    suspend fun foldersByUid(uids: List<String>): List<com.gabi.gabnote.data.entity.FolderEntity>
 
     @Query(
         "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
@@ -423,6 +469,9 @@ interface SyncDao {
     suspend fun tombstonesByUid(uids: List<String>): List<TombstoneEntity>
 
     // ---- Carga inicial: todo lo que existe entra al outbox (sin pisar borrados pendientes) ----
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'FOLDER', uid, 'UPSERT', :now FROM folder ORDER BY id")
+    suspend fun seedFolders(now: Long)
 
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'NOTEBOOK', uid, 'UPSERT', :now FROM notebook ORDER BY id")
     suspend fun seedNotebooks(now: Long)
@@ -482,12 +531,17 @@ interface SyncDao {
 
     @Transaction
     suspend fun seedAll(now: Long) {
+        // Las carpetas primero: un cuaderno que llega a otro dispositivo espera a su carpeta.
+        seedFolders(now)
         seedNotebooks(now)
         seedPages(now)
         seedElements(now)
         seedTags(now)
     }
 }
+
+/** Cuaderno con el uid de su carpeta, para subirlo (Etapa 24). */
+class NotebookSyncRow(@Embedded val notebook: NotebookEntity, val folderUid: String?)
 
 /** Hoja con el uid de su cuaderno, para subirla. */
 class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)

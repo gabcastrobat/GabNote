@@ -53,6 +53,9 @@ interface SyncApplyDao {
     @Query("SELECT * FROM link WHERE uid = :uid")
     suspend fun link(uid: String): com.gabi.gabnote.data.entity.LinkEntity?
 
+    @Query("SELECT * FROM layer WHERE uid = :uid")
+    suspend fun layer(uid: String): com.gabi.gabnote.data.entity.LayerEntity?
+
     @Query("SELECT * FROM page WHERE uid = :uid")
     suspend fun page(uid: String): PageEntity?
 
@@ -130,6 +133,23 @@ interface SyncApplyDao {
 
     @Query("DELETE FROM link WHERE id = :id")
     suspend fun deleteLink(id: Long)
+
+    // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertLayer(row: com.gabi.gabnote.data.entity.LayerEntity): Long
+
+    @Query(
+        "UPDATE layer SET name = :name, sortOrder = :sortOrder, visible = :visible, locked = :locked, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateLayer(id: Long, name: String, sortOrder: Int, visible: Boolean, locked: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM layer WHERE id = :id")
+    suspend fun deleteLayer(id: Long)
+
+    @Query("SELECT id FROM element WHERE layerId = :layerId")
+    suspend fun elementIdsOfLayer(layerId: Long): List<Long>
 
     /** Sus cuadernos pasan a la raíz (sin subirlo: en la nube ya apuntan a una carpeta borrada). */
     @Query("UPDATE notebook SET folderId = NULL WHERE folderId = :folderId")

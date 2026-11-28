@@ -389,8 +389,24 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
                 val elements = db.elementDao().elementsOfPage(pageId)
                 val ids = elements.associate { it.id to newElementId() }
+                // Etapa 29a: las capas de la hoja se copian (con uid nuevos; la Principal, con el de la hoja nueva).
+                val newPageUid = db.pageDao().uidOf(newPageId).orEmpty()
+                val sourceUid = db.pageDao().uidOf(pageId).orEmpty()
+                val layerIds = HashMap<Long, Long>()
+                for (layer in db.layerDao().forPage(pageId)) {
+                    val principal = layer.uid == com.gabi.gabnote.data.entity.LayerEntity.principalUid(sourceUid)
+                    val copy = layer.copy(
+                        id = 0, pageId = newPageId, createdAt = now, updatedAt = now,
+                        uid = if (principal) com.gabi.gabnote.data.entity.LayerEntity.principalUid(newPageUid) else newUid(),
+                    )
+                    layerIds[layer.id] = db.layerDao().insert(copy)
+                    recordUpserts(SyncKind.LAYER, listOf(copy.uid), now)
+                }
                 val newElements = elements.map {
-                    it.copy(id = ids.getValue(it.id), pageId = newPageId, createdAt = now, uid = newUid())
+                    it.copy(
+                        id = ids.getValue(it.id), pageId = newPageId, createdAt = now, uid = newUid(),
+                        layerId = it.layerId?.let(layerIds::get),
+                    )
                 }
                 val strokes = db.elementDao().strokeDataOfPage(pageId).map {
                     StrokeDataEntity(ids.getValue(it.elementId), it.brushFamily, it.colorArgb, it.size, it.epsilon, it.inputs)
@@ -465,6 +481,66 @@ class NoteRepository(private val db: GabNoteDatabase) {
             templateId = templateId,
             updatedAt = now,
         )
+
+    // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
+
+    fun observeLayers(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LayerEntity>> = db.layerDao().observeForPage(pageId)
+
+    suspend fun layersOf(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity> = run { db.layerDao().forPage(pageId) }
+
+    /** La capa de cada elemento de la hoja (sin entrada o null = Principal). */
+    suspend fun elementLayers(pageId: Long): Map<Long, Long?> = run {
+        db.layerDao().elementLayers(pageId).associate { it.id to it.layerId }
+    }
+
+    /** Capa nueva encima de todas. Devuelve su id. */
+    suspend fun addLayer(notebookId: Long, pageId: Long, name: String, sortOrder: Int): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val layer = com.gabi.gabnote.data.entity.LayerEntity(
+                pageId = pageId, name = name, sortOrder = sortOrder, visible = true, locked = false, createdAt = now, updatedAt = now,
+            )
+            val id = db.layerDao().insert(layer)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.LAYER, listOf(layer.uid), now)
+            id
+        }
+    }
+
+    /**
+     * Cambia nombre, orden, visible o bloqueada. [id] null = la Principal de la hoja (se crea su
+     * fila, con el uid de siempre, la primera vez que se cambia).
+     */
+    fun updateLayer(pageId: Long, id: Long?, name: String, sortOrder: Int, visible: Boolean, locked: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rowId = id ?: principalRow(pageId, now)
+            db.layerDao().update(rowId, name, sortOrder, visible, locked, now)
+            db.pageDao().touch(pageId, now)
+            recordUpserts(SyncKind.LAYER, listOfNotNull(db.layerDao().get(rowId)?.uid), now)
+        }
+    }
+
+    /** Id de la fila de la Principal de [pageId]; si no existe, la crea. */
+    private suspend fun principalRow(pageId: Long, now: Long): Long {
+        val uid = com.gabi.gabnote.data.entity.LayerEntity.principalUid(db.pageDao().uidOf(pageId).orEmpty())
+        db.layerDao().byUid(uid)?.let { return it.id }
+        return db.layerDao().insert(
+            com.gabi.gabnote.data.entity.LayerEntity(
+                pageId = pageId, name = com.gabi.gabnote.data.entity.LayerEntity.PRINCIPAL_NAME, sortOrder = 0,
+                visible = true, locked = false, createdAt = now, updatedAt = now, uid = uid,
+            )
+        )
+    }
+
+    /** Borra la capa [id] (no la Principal). Sus elementos los quita antes el editor (con su historial). */
+    fun deleteLayer(id: Long) = enqueue {
+        db.withTransaction {
+            val layer = db.layerDao().get(id) ?: return@withTransaction
+            db.layerDao().delete(id)
+            recordDeletes(SyncKind.LAYER, listOf(layer.uid), System.currentTimeMillis())
+        }
+    }
 
     // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
 
@@ -553,8 +629,11 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     suspend fun strokesForPage(pageId: Long): List<StrokeRow> = run { db.elementDao().strokesForPage(pageId) }
 
-    /** Guarda un cambio de la hoja (sin esperar). Se llama desde el hilo principal. */
-    fun persist(notebookId: Long, pageId: Long, change: Change) {
+    /**
+     * Guarda un cambio de la hoja (sin esperar). Se llama desde el hilo principal. [layers]: la capa
+     * de cada elemento (Etapa 29a; sin entrada = Principal).
+     */
+    fun persist(notebookId: Long, pageId: Long, change: Change, layers: Map<Long, Long?> = emptyMap()) {
         val now = System.currentTimeMillis()
         val removedIds = change.removed.map { it.id }
         val elements = change.added.map { item ->
@@ -569,6 +648,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                     is TextItem -> ElementType.TEXT
                 },
                 zIndex = item.z,
+                layerId = layers[item.id],
                 left = b?.left ?: 0f,
                 top = b?.top ?: 0f,
                 right = b?.right ?: 0f,

@@ -229,6 +229,39 @@ class PageDocument(
     private val list = ArrayList(initialItems.sortedWith(order))
     val items: List<PageItem> get() = list
 
+    // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
+
+    /** Capa de cada elemento (id de la capa; null o sin entrada = Principal). Se conserva al quitar (deshacer). */
+    val layerOf = HashMap<Long, Long?>()
+
+    /** Capa donde van los elementos nuevos (null = Principal). */
+    var activeLayer: Long? = null
+
+    /** ¿Se puede seleccionar o borrar? (Lo de capas ocultas o bloqueadas, no.) */
+    var editable: (PageItem) -> Boolean = { true }
+
+    fun layerKey(item: PageItem): Long? = layerOf[item.id]
+
+    val editableItems: List<PageItem> get() = list.filter(editable)
+    val editableInks: List<InkItem> get() = inks.filter(editable)
+
+    /**
+     * Capa de lo nuevo: si reemplaza cosas de una sola capa (borrar por área, letra bonita,
+     * autoforma), la de ellas; si no, la activa.
+     */
+    private fun assignLayers(change: Change) {
+        val from = change.removed.map { layerOf[it.id] }.distinct()
+        val layer = if (change.removed.isNotEmpty() && from.size == 1) from[0] else activeLayer
+        for (item in change.added) if (!layerOf.containsKey(item.id)) layerOf[item.id] = layer
+    }
+
+    /** Olvida el deshacer y rehacer (p. ej. después de borrar una capa con lo que tenía). */
+    fun clearHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        onChanged?.invoke()
+    }
+
     /** Solo los trazos (lo que usan el borrador y la autoforma). */
     var inks: List<InkItem> = list.filterIsInstance<InkItem>()
         private set
@@ -249,13 +282,14 @@ class PageDocument(
     fun nextZ(): Int = (list.maxOfOrNull { it.z } ?: -1) + 1
 
     /** Elemento encima de todo en (x, y): cinta, foto o sticker. */
-    fun tapeAt(x: Float, y: Float): TapeItem? = list.asReversed().firstOrNull { it is TapeItem && it.contains(x, y) } as TapeItem?
-    fun imageAt(x: Float, y: Float): ImageItem? = list.asReversed().firstOrNull { it is ImageItem && it.contains(x, y) } as ImageItem?
-    fun textAt(x: Float, y: Float): TextItem? = list.asReversed().firstOrNull { it is TextItem && it.contains(x, y) } as TextItem?
+    fun tapeAt(x: Float, y: Float): TapeItem? = list.asReversed().firstOrNull { it is TapeItem && it.contains(x, y) && editable(it) } as TapeItem?
+    fun imageAt(x: Float, y: Float): ImageItem? = list.asReversed().firstOrNull { it is ImageItem && it.contains(x, y) && editable(it) } as ImageItem?
+    fun textAt(x: Float, y: Float): TextItem? = list.asReversed().firstOrNull { it is TextItem && it.contains(x, y) && editable(it) } as TextItem?
 
     /** Cambio nuevo (trazo terminado o borrado terminado): entra al historial y se guarda. */
     fun commit(change: Change) {
         if (change.isEmpty()) return
+        assignLayers(change)
         if (gesture == null) apply(change)
         undoStack.addLast(change)
         if (undoStack.size > HISTORY_LIMIT) undoStack.removeFirst()
@@ -328,6 +362,7 @@ class PageDocument(
     /** Aplica en pantalla sin tocar el historial ni la base. */
     fun applyLive(removed: List<PageItem>, added: List<PageItem>) {
         val g = gesture ?: return
+        assignLayers(Change(removed, added))
         for (item in removed) {
             // Si el pedazo nació en este mismo gesto, simplemente desaparece.
             if (g.created.remove(item.id) == null) g.removedOriginals[item.id] = item

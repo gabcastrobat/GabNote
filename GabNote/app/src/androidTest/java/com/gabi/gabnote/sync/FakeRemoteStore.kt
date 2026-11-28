@@ -21,6 +21,7 @@ class FakeRemoteStore : RemoteStore {
     val folders = mutableMapOf<String, Row<FolderDto>>()
     val templates = mutableMapOf<String, Row<TemplateDto>>()
     val links = mutableMapOf<String, Row<LinkDto>>()
+    val layers = mutableMapOf<String, Row<LayerDto>>()
     val pages = mutableMapOf<String, Row<PageDto>>()
     val elements = mutableMapOf<String, Row<ElementDto>>()
     val tags = mutableMapOf<String, Row<TagDto>>()
@@ -64,21 +65,31 @@ class FakeRemoteStore : RemoteStore {
                     elements.values.removeAll { it.value.notebookUid == d.uid }
                     tags.values.removeAll { it.value.notebookUid == d.uid }
                     links.values.removeAll { it.value.notebookUid == d.uid }
+                    layers.values.removeAll { it.value.notebookUid == d.uid }
                 }
                 "PAGE" -> {
                     pages.remove(d.uid)
                     elements.values.removeAll { it.value.pageUid == d.uid }
                     tags.values.removeAll { it.value.pageUid == d.uid }
                     links.values.removeAll { it.value.pageUid == d.uid }
+                    layers.values.removeAll { it.value.pageUid == d.uid }
                 }
                 "ELEMENT" -> elements.remove(d.uid)
                 "TAG" -> tags.remove(d.uid)
                 "FOLDER" -> folders.remove(d.uid)
                 "TEMPLATE" -> templates.remove(d.uid)
                 "LINK" -> links.remove(d.uid)
+                "LAYER" -> layers.remove(d.uid)
             }
         }
         fun dead(vararg uids: String) = uids.any { it in tombstones }
+        for (l in batch.layers) {
+            if (dead(l.uid, l.notebookUid, l.pageUid)) { skipped += l.uid; continue }
+            val old = layers[l.uid]?.value
+            if (old == null || old.updatedAt < l.updatedAt || (old.updatedAt == l.updatedAt && old != l)) {
+                layers[l.uid] = Row(l, ++seq); written++
+            }
+        }
         for (l in batch.links) {
             if (dead(l.uid, l.notebookUid, l.pageUid)) { skipped += l.uid; continue }
             val old = links[l.uid]?.value
@@ -134,11 +145,12 @@ class FakeRemoteStore : RemoteStore {
             throw RemoteException.Network(IOException("red cortada en la bajada (simulada)"))
         }
         val json = kotlinx.serialization.json.Json
-        val all = (links.values + templates.values + folders.values + notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
+        val all = (layers.values + links.values + templates.values + folders.values + notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
             .filter { it.seq > cursor.seq }.sortedBy { it.seq }
         val page = all.take(limit)
         val items = page.map { row ->
             when (val v = row.value) {
+                is LayerDto -> RemoteItem("LAYER", json.encodeToJsonElement(LayerDto.serializer(), v).jsonObject)
                 is LinkDto -> RemoteItem("LINK", json.encodeToJsonElement(LinkDto.serializer(), v).jsonObject)
                 is TemplateDto -> RemoteItem("TEMPLATE", json.encodeToJsonElement(TemplateDto.serializer(), v).jsonObject)
                 is FolderDto -> RemoteItem("FOLDER", json.encodeToJsonElement(FolderDto.serializer(), v).jsonObject)

@@ -33,6 +33,14 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** Etapa 29a: capas de la hoja, de abajo arriba (las ocultas no se dibujan). */
+    var layers: List<LayerInfo> = listOf(LayerInfo.DEFAULT_PRINCIPAL)
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     /** Etapa 28: enlaces de la hoja (zona con subrayado suave y 🔗). */
     var links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList()
         set(value) {
@@ -283,7 +291,12 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         base.invert(baseInverse)
         baseInverse.mapRect(visiblePage)
         visiblePage.inset(-CULL_MARGIN, -CULL_MARGIN)
-        val items = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
+        val visibleItems = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
+        // Etapa 29a: capa por capa, de abajo arriba; dentro de cada una, el orden de siempre.
+        for (group in LayerInfo.visibleGroups(visibleItems, layers) { doc.layerKey(it) }) drawGroup(canvas, group, base, preview)
+    }
+
+    private fun drawGroup(canvas: Canvas, items: List<PageItem>, base: Matrix, preview: Boolean) {
         fun matrixOf(item: PageItem) = if (preview && item.id in movingIds) combined else base
         for (item in items) if (item is ImageItem) drawImage(canvas, item, matrixOf(item))
         // Sobre una página PDF el resaltador se mezcla "multiplicando": tiñe el papel pero el

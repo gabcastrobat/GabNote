@@ -48,6 +48,9 @@ class PdfExporter(private val context: Context) {
         /** Etapa 28: uid de la hoja (destino de los enlaces a ella) y sus enlaces. */
         val uid: String? = null,
         val links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList(),
+        /** Etapa 29a: capas de la hoja (de abajo arriba) y la capa de cada elemento. Las ocultas no salen. */
+        val layers: List<LayerInfo> = emptyList(),
+        val itemLayers: Map<Long, Long?> = emptyMap(),
     )
 
     /** Qué parte de qué hoja quedó en cada página del PDF (para ubicar los enlaces). */
@@ -160,7 +163,10 @@ class PdfExporter(private val context: Context) {
                 }
             }
             // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
-            raster.drawItems(canvas, items.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
+            // Etapa 29a: capa por capa (las ocultas no salen).
+            val groups = LayerInfo.visibleGroups(items, page.layers.ifEmpty { listOf(LayerInfo.DEFAULT_PRINCIPAL) }) { page.itemLayers[it.id] }
+            for (group in groups) raster.drawItems(canvas, group.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
+            val shown = groups.flatten()
 
             placed += Placed(page, RectF(region), ptsW.roundToInt().toFloat(), ptsH.roundToInt().toFloat())
             val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), document.pages.size + 1).create()
@@ -171,8 +177,8 @@ class PdfExporter(private val context: Context) {
             out.canvas.restore()
             // Hoja → puntos del PDF.
             val toPts = Matrix(m).apply { postScale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat()) }
-            for (item in items) if (item is TextItem) TextRender.draw(out.canvas, context, item, toPts, cached = false, forPdf = true)
-            for (item in items) if (item is TapeItem) {
+            for (item in shown) if (item is TextItem) TextRender.draw(out.canvas, context, item, toPts, cached = false, forPdf = true)
+            for (item in shown) if (item is TapeItem) {
                 out.canvas.save()
                 out.canvas.concat(toPts)
                 Tapes.draw(out.canvas, item, covered = true)

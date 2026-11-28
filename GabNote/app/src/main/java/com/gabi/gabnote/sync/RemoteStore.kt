@@ -57,12 +57,28 @@ data class PushBatch(
     val templates: List<TemplateDto> = emptyList(),
     /** Etapa 28. */
     val links: List<LinkDto> = emptyList(),
+    /** Etapa 29a. */
+    val layers: List<LayerDto> = emptyList(),
 ) {
     fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
-        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty()
+        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty() && layers.isEmpty()
     val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size +
-        templates.size + links.size
+        templates.size + links.size + layers.size
 }
+
+/** Capa de una hoja (Etapa 29a). */
+@Serializable
+data class LayerDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    @SerialName("page_uid") val pageUid: String,
+    val name: String,
+    @SerialName("sort_order") val sortOrder: Int,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
 
 /** Enlace (Etapa 28). [type]: PAGE, NOTEBOOK o URL; [target]: uid de la hoja o del cuaderno, o la dirección. */
 @Serializable
@@ -152,6 +168,8 @@ data class ElementDto(
     @SerialName("created_at") val createdAt: Long,
     val data: JsonObject,
     @SerialName("inputs_b64") val inputsB64: String? = null,
+    /** Etapa 29a: uid de su capa; null = la Principal de su hoja. */
+    @SerialName("layer_uid") val layerUid: String? = null,
 )
 
 @Serializable

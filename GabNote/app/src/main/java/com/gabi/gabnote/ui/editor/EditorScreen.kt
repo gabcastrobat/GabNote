@@ -176,6 +176,8 @@ fun EditorScreen(
                     onLinkZone = { zone -> vm.linkZone = zone }
                     onOpenLink = { link -> vm.openLink(link, onOpenNotebook) }
                     onEditLink = { link -> vm.editingLink = link }
+                    // Etapa 29a.
+                    onBlocked = { vm.message = "La capa activa está oculta o bloqueada (🗂️ Capas)" }
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
                     // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
                     onTextEditing = { style ->
@@ -198,6 +200,8 @@ fun EditorScreen(
                 canvas.templateImage = vm.templateBitmap
                 canvas.continuous = vm.continuous
                 canvas.links = vm.links
+                canvas.layers = vm.layers
+                canvas.activeLayerBlocked = vm.activeLayerBlocked
                 canvas.pageHeight = vm.currentPageHeight
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
@@ -300,6 +304,14 @@ fun EditorScreen(
                 }
             }) { Text("📑", fontSize = 16.sp) }
             Spacer(Modifier.width(8.dp))
+            // Etapa 29a: panel de capas (muestra la activa si no es la Principal).
+            Pill(onClick = { panel = if (panel == SidePanel.LAYERS) SidePanel.NONE else SidePanel.LAYERS }) {
+                Text(
+                    "🗂️" + (vm.activeLayerInfo?.takeIf { !it.isPrincipal }?.let { " ${it.name}" } ?: ""),
+                    fontSize = 14.sp, maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             PageIndicator(vm = vm, compact = compact)
             // Etapa 27: en la hoja continua deslizar no cambia de hoja; la nueva se pide aquí.
             if (vm.continuous) {
@@ -372,6 +384,7 @@ fun EditorScreen(
                         onClose = { panel = SidePanel.NONE },
                         inSheet = true,
                     )
+                    SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, inSheet = true)
                     SidePanel.NONE -> Unit
                 }
             }
@@ -401,6 +414,7 @@ fun EditorScreen(
                 onClose = { panel = SidePanel.NONE },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
+            SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, modifier = Modifier.align(Alignment.CenterEnd))
             SidePanel.NONE -> Unit
         }
     }
@@ -452,7 +466,7 @@ fun EditorScreen(
     }
 }
 
-private enum class SidePanel { NONE, STICKERS, TAGS, PAGES }
+private enum class SidePanel { NONE, STICKERS, TAGS, PAGES, LAYERS }
 
 /** Cuánto dura "Deshacer" después de borrar una hoja. */
 private const val DELETE_UNDO_MS = 5_000L

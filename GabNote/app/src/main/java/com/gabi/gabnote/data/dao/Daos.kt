@@ -142,6 +142,43 @@ interface NotebookDao {
     suspend fun delete(id: Long)
 }
 
+/** Capas (Etapa 29a). */
+@Dao
+interface LayerDao {
+    @Query("SELECT * FROM layer WHERE pageId = :pageId ORDER BY sortOrder, id")
+    fun observeForPage(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LayerEntity>>
+
+    @Query("SELECT * FROM layer WHERE pageId = :pageId ORDER BY sortOrder, id")
+    suspend fun forPage(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity>
+
+    @Query("SELECT * FROM layer WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.LayerEntity?
+
+    @Query("SELECT * FROM layer WHERE uid = :uid")
+    suspend fun byUid(uid: String): com.gabi.gabnote.data.entity.LayerEntity?
+
+    @Insert
+    suspend fun insert(layer: com.gabi.gabnote.data.entity.LayerEntity): Long
+
+    @Query(
+        "UPDATE layer SET name = :name, sortOrder = :sortOrder, visible = :visible, locked = :locked, " +
+            "updatedAt = :now WHERE id = :id"
+    )
+    suspend fun update(id: Long, name: String, sortOrder: Int, visible: Boolean, locked: Boolean, now: Long)
+
+    @Query("DELETE FROM layer WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** La capa de cada elemento de la hoja (null = Principal). */
+    @Query("SELECT id, layerId FROM element WHERE pageId = :pageId")
+    suspend fun elementLayers(pageId: Long): List<ElementLayerRow>
+
+    @Query("SELECT id FROM element WHERE layerId = :layerId")
+    suspend fun elementsOf(layerId: Long): List<Long>
+}
+
+class ElementLayerRow(val id: Long, val layerId: Long?)
+
 /** Enlaces (Etapa 28). */
 @Dao
 interface LinkDao {
@@ -525,10 +562,17 @@ interface SyncDao {
     suspend fun pagesByUid(uids: List<String>): List<PageSyncRow>
 
     @Query(
-        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid FROM element e " +
-            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId WHERE e.uid IN (:uids)"
+        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid, ly.uid AS layerUid FROM element e " +
+            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId " +
+            "LEFT JOIN layer ly ON ly.id = e.layerId WHERE e.uid IN (:uids)"
     )
     suspend fun elementsByUid(uids: List<String>): List<ElementSyncRow>
+
+    @Query(
+        "SELECT ly.*, p.uid AS pageUid, n.uid AS notebookUid FROM layer ly " +
+            "JOIN page p ON p.id = ly.pageId JOIN notebook n ON n.id = p.notebookId WHERE ly.uid IN (:uids)"
+    )
+    suspend fun layersByUid(uids: List<String>): List<LayerSyncRow>
 
     @Query(
         "SELECT t.*, p.uid AS pageUid, n.uid AS notebookUid FROM tag t " +
@@ -573,6 +617,9 @@ interface SyncDao {
 
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LINK', uid, 'UPSERT', :now FROM link ORDER BY id")
     suspend fun seedLinks(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LAYER', uid, 'UPSERT', :now FROM layer ORDER BY id")
+    suspend fun seedLayers(now: Long)
 
     // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
 
@@ -630,6 +677,8 @@ interface SyncDao {
         seedTemplates(now)
         seedNotebooks(now)
         seedPages(now)
+        // Las capas antes que los elementos: un elemento que llega espera a su capa.
+        seedLayers(now)
         seedElements(now)
         seedTags(now)
         seedLinks(now)
@@ -645,8 +694,11 @@ class LinkSyncRow(@Embedded val link: com.gabi.gabnote.data.entity.LinkEntity, v
 /** Hoja con el uid de su cuaderno, para subirla. */
 class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)
 
-/** Elemento con los uid de su hoja y su cuaderno, para subirlo. */
-class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String)
+/** Elemento con los uid de su hoja, su cuaderno y su capa (null = Principal), para subirlo. */
+class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String, val layerUid: String?)
+
+/** Capa con los uid de su hoja y su cuaderno, para subirla (Etapa 29a). */
+class LayerSyncRow(@Embedded val layer: com.gabi.gabnote.data.entity.LayerEntity, val pageUid: String, val notebookUid: String)
 
 /** Etiqueta con los uid de su hoja y su cuaderno, para subirla. */
 class TagSyncRow(@Embedded val tag: TagEntity, val pageUid: String, val notebookUid: String)

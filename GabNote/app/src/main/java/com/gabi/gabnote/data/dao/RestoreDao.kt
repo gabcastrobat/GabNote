@@ -47,6 +47,24 @@ interface RestoreDao {
     @Query("UPDATE link SET uid = $SQL_UUID WHERE id = :id")
     suspend fun rekeyLink(id: Long)
 
+    @Query("UPDATE layer SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyLayer(id: Long)
+
+    @Query("UPDATE layer SET uid = :uid WHERE id = :id")
+    suspend fun setLayerUid(id: Long, uid: String)
+
+    @Query("SELECT id FROM layer WHERE pageId = :pageId")
+    suspend fun layerIdsOfPage(pageId: Long): List<Long>
+
+    @Query("SELECT id, uid FROM page WHERE notebookId = :notebookId")
+    suspend fun pagesOfNotebook(notebookId: Long): List<PageUidRow>
+
+    @Query("SELECT uid FROM page WHERE id = :id")
+    suspend fun pageUid(id: Long): String?
+
+    @Query("UPDATE layer SET updatedAt = :now WHERE uid IN (:uids) AND updatedAt < :now")
+    suspend fun touchLayers(uids: List<String>, now: Long)
+
     @Query("UPDATE link SET uid = $SQL_UUID WHERE pageId = :pageId")
     suspend fun rekeyLinksOfPage(pageId: Long)
 
@@ -89,8 +107,10 @@ interface RestoreDao {
         "SELECT uid FROM notebook WHERE uid IN (:uids) UNION SELECT uid FROM page WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM element WHERE uid IN (:uids) UNION SELECT uid FROM tag WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM folder WHERE uid IN (:uids) UNION SELECT id FROM template WHERE id IN (:uids) " +
-            "UNION SELECT uid FROM link WHERE uid IN (:uids) " +
+            "UNION SELECT uid FROM link WHERE uid IN (:uids) UNION SELECT uid FROM layer WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
     )
     suspend fun knownUids(uids: List<String>): List<String>
 }
+
+class PageUidRow(val id: Long, val uid: String)

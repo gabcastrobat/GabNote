@@ -219,6 +219,20 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         setSelection(listOf(item))
     }
 
+    // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
+
+    var layers: List<LayerInfo>
+        get() = committed.layers
+        set(value) {
+            committed.layers = value
+        }
+
+    /** La capa activa está oculta o bloqueada: no se puede dibujar ni insertar en ella. */
+    var activeLayerBlocked: Boolean = false
+
+    /** Se intentó dibujar en una capa oculta o bloqueada. */
+    var onBlocked: (() -> Unit)? = null
+
     // ---- Enlaces (Etapa 28) --------------------------------------------------------------------
 
     /** Enlaces de la hoja actual: se dibujan y se abren con el dedo. */
@@ -633,6 +647,14 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                 // Etapa 22: tocar fuera del cuadro que se edita lo termina (y ese toque no hace nada más).
                 if (textEditor.active) {
                     finishTextEdit()
+                    stylusAction = StylusAction.DONE
+                    return
+                }
+                // Etapa 29a: en una capa oculta o bloqueada no se dibuja ni se escribe.
+                if (activeLayerBlocked && !eraserEnd && !inLens &&
+                    (current is Tool.Pen || current is Tool.Shape || current is Tool.Tape || current is Tool.Text)
+                ) {
+                    onBlocked?.invoke()
                     stylusAction = StylusAction.DONE
                     return
                 }
@@ -1176,11 +1198,11 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val radius = inputToPage.mapRadius(eraserRadius(mode))
         when (mode) {
             EraserMode.STROKE -> {
-                val hits = Erasers.strokesHit(doc.inks, x0, y0, x1, y1, radius)
+                val hits = Erasers.strokesHit(doc.editableInks, x0, y0, x1, y1, radius)
                 if (hits.isNotEmpty()) doc.applyLive(removed = hits, added = emptyList())
             }
             EraserMode.AREA -> {
-                val (removed, added) = Erasers.cut(doc.inks, x0, y0, x1, y1, radius, doc::newId)
+                val (removed, added) = Erasers.cut(doc.editableInks, x0, y0, x1, y1, radius, doc::newId)
                 if (removed.isNotEmpty()) doc.applyLive(removed, added)
             }
         }
@@ -1256,7 +1278,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             setSelection(listOfNotNull(hit))
             return
         }
-        val picked = Selection.select(doc.items, polygon, lassoMode, rect)
+        val picked = Selection.select(doc.editableItems, polygon, lassoMode, rect)
         setSelection(picked)
     }
 

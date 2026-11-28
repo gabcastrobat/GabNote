@@ -135,7 +135,41 @@ data class ElementEntity(
     val createdAt: Long,
     /** Id global para sincronizar (Etapa 15). */
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+    /** Etapa 29a: su capa (id de [LayerEntity]); null = la capa "Principal" de su hoja. */
+    @ColumnInfo(defaultValue = "NULL") val layerId: Long? = null,
 )
+
+/**
+ * Capa de una hoja (Etapa 29a). Se dibujan de menor a mayor [sortOrder]. La "Principal" (la de lo
+ * que había antes y la que tiene toda hoja) puede no tener fila hasta que se cambia; su uid se
+ * calcula a partir del de la hoja ([principalUid]) para que todos los dispositivos usen el mismo.
+ */
+@Entity(
+    tableName = "layer",
+    foreignKeys = [
+        ForeignKey(entity = PageEntity::class, parentColumns = ["id"], childColumns = ["pageId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("pageId"), Index(value = ["uid"], unique = true)],
+)
+data class LayerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pageId: Long,
+    val name: String,
+    val sortOrder: Int,
+    val visible: Boolean,
+    val locked: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+) {
+    companion object {
+        const val PRINCIPAL_NAME = "Principal"
+
+        /** Uid de la capa Principal de la hoja [pageUid]: el mismo en todos los dispositivos. */
+        fun principalUid(pageUid: String): String =
+            java.util.UUID.nameUUIDFromBytes("gabnote-capa-principal:$pageUid".toByteArray()).toString()
+    }
+}
 
 /**
  * Detalle de un trazo. [inputs] es el StrokeInputBatch de androidx.ink codificado con
@@ -313,7 +347,7 @@ data class TextDataEntity(
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK, LAYER }
 
 enum class SyncOp { UPSERT, DELETE }
 

@@ -112,6 +112,115 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
+    // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
+
+    /** Capas de la hoja actual, de abajo arriba (siempre está la Principal). */
+    var layers by mutableStateOf(listOf(com.gabi.gabnote.canvas.LayerInfo.DEFAULT_PRINCIPAL))
+        private set
+
+    /** Capa donde se dibuja (null = Principal). */
+    var activeLayer by mutableStateOf<Long?>(null)
+        private set
+
+    val activeLayerInfo: com.gabi.gabnote.canvas.LayerInfo?
+        get() = layers.firstOrNull { it.key == activeLayer }
+
+    /** La capa activa está oculta o bloqueada. */
+    val activeLayerBlocked: Boolean get() = activeLayerInfo?.editable == false
+
+    init {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { currentPage?.let { it.id to it.uid } }
+                .flatMapLatest { p ->
+                    if (p == null) kotlinx.coroutines.flow.flowOf(listOf(com.gabi.gabnote.canvas.LayerInfo.DEFAULT_PRINCIPAL))
+                    else kotlinx.coroutines.flow.flow {
+                        repository.observeLayers(p.first).collect { emit(com.gabi.gabnote.canvas.LayerInfo.of(it, p.second)) }
+                    }
+                }
+                .collect { list ->
+                    layers = list
+                    // La capa activa ya no está (otra hoja, o se borró): de vuelta a la Principal.
+                    if (list.none { it.key == activeLayer }) activeLayer = null
+                    document?.let(::configureLayers)
+                }
+        }
+    }
+
+    /** Lo que la hoja necesita saber de las capas: dónde va lo nuevo y qué se puede tocar. */
+    private fun configureLayers(doc: PageDocument) {
+        doc.activeLayer = activeLayer
+        val byKey = layers.associateBy { it.key }
+        val principal = byKey[null]
+        doc.editable = { item -> (byKey[doc.layerKey(item)] ?: principal)?.editable != false }
+    }
+
+    fun selectLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        activeLayer = info.key
+        document?.let(::configureLayers)
+        if (!info.editable) message = if (!info.visible) "Esa capa está oculta: muéstrala para dibujar en ella" else "Esa capa está bloqueada"
+    }
+
+    fun addLayer() {
+        val nb = notebookId ?: return
+        val page = currentPage ?: return
+        val order = (layers.maxOfOrNull { it.order } ?: 0) + 1
+        val name = "Capa ${layers.size + 1}"
+        viewModelScope.launch {
+            val id = repository.addLayer(nb, page.id, name, order)
+            activeLayer = id
+            document?.let(::configureLayers)
+        }
+    }
+
+    private fun saveLayer(info: com.gabi.gabnote.canvas.LayerInfo, name: String = info.name, order: Int = info.order,
+                          visible: Boolean = info.visible, locked: Boolean = info.locked) {
+        val page = currentPage ?: return
+        // rowId null solo en la Principal sin fila: el repositorio la crea.
+        repository.updateLayer(page.id, info.rowId, name, order, visible, locked)
+    }
+
+    fun renameLayer(info: com.gabi.gabnote.canvas.LayerInfo, name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) saveLayer(info, name = clean)
+    }
+
+    fun toggleLayerVisible(info: com.gabi.gabnote.canvas.LayerInfo) = saveLayer(info, visible = !info.visible)
+
+    fun toggleLayerLocked(info: com.gabi.gabnote.canvas.LayerInfo) = saveLayer(info, locked = !info.locked)
+
+    /** Sube ([up]) o baja la capa un lugar: intercambia el orden con la vecina. */
+    fun moveLayer(info: com.gabi.gabnote.canvas.LayerInfo, up: Boolean) {
+        val i = layers.indexOf(info)
+        val j = if (up) i + 1 else i - 1
+        val other = layers.getOrNull(j) ?: return
+        // Órdenes distintos aunque fueran iguales.
+        val a = info.order
+        val b = if (other.order == a) a + (if (up) 1 else -1) else other.order
+        saveLayer(info, order = b)
+        saveLayer(other, order = a)
+    }
+
+    /** Cuántas cosas tiene la capa en la hoja actual (para el aviso de borrar). */
+    fun layerItemCount(info: com.gabi.gabnote.canvas.LayerInfo): Int {
+        val doc = document ?: return 0
+        val known = layers.mapTo(HashSet()) { it.key }
+        return doc.items.count { (doc.layerKey(it).takeIf { k -> k in known }) == info.key }
+    }
+
+    /** Borra la capa y lo que tiene (no la Principal). No se puede deshacer. */
+    fun deleteLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        if (info.isPrincipal) return
+        val doc = document ?: return
+        val id = info.rowId ?: return
+        val items = doc.items.filter { doc.layerKey(it) == info.key }
+        if (items.isNotEmpty()) doc.commit(com.gabi.gabnote.canvas.Change(removed = items, added = emptyList()))
+        doc.clearHistory()
+        repository.deleteLayer(id)
+        if (activeLayer == info.key) activeLayer = null
+        configureLayers(doc)
+    }
+
     // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
 
     /** Enlaces de la hoja actual. */
@@ -603,16 +712,22 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pageIndex = index
         loaded[page.id]?.let {
             document = it
+            configureLayers(it)
             return
         }
         document = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val items = loadItems(page.id)
-            val doc = PageDocument(items, idSource = repository::newElementId) { change ->
-                repository.persist(notebook, page.id, change)
+            val layerMap = repository.elementLayers(page.id)
+            lateinit var doc: PageDocument
+            doc = PageDocument(items, idSource = repository::newElementId) { change ->
+                repository.persist(notebook, page.id, change, doc.layerOf)
             }
+            // Etapa 29a: la capa de cada elemento.
+            doc.layerOf.putAll(layerMap)
             loaded[page.id] = doc
+            configureLayers(doc)
             if (currentPage?.id == page.id) document = doc
         }
     }
@@ -635,6 +750,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (removed.isEmpty() && added.isEmpty()) continue
             viewModelScope.launch {
                 val items = if (added.isEmpty()) emptyList() else loadItems(pageId).filter { it.id in added }
+                // Etapa 29a: lo que llegó, en su capa.
+                if (items.isNotEmpty()) doc.layerOf.putAll(repository.elementLayers(pageId).filterKeys { it in added })
                 doc.applyRemote(removed, items)
             }
         }
@@ -699,6 +816,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         heightPt = page.heightPt,
                         uid = page.uid,
                         links = repository.linksOf(page.id),
+                        layers = com.gabi.gabnote.canvas.LayerInfo.of(repository.layersOf(page.id), page.uid),
+                        itemLayers = loaded[page.id]?.layerOf?.toMap() ?: repository.elementLayers(page.id),
                     )
                 }
                 withContext(Dispatchers.IO) {

@@ -32,6 +32,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         com.gabi.gabnote.data.entity.PageTextEntity::class,
         com.gabi.gabnote.data.entity.TemplateEntity::class,
         com.gabi.gabnote.data.entity.LinkEntity::class,
+        com.gabi.gabnote.data.entity.LayerEntity::class,
         PageEntity::class,
         ElementEntity::class,
         StrokeDataEntity::class,
@@ -59,6 +60,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
     // v11 (Etapa 26) agrega la tabla template (plantillas propias).
     // v12 (Etapa 27) agrega notebook.continuous (0 en lo de antes).
     // v13 (Etapa 28) agrega la tabla link (enlaces).
+    // v14 (Etapa 29a) agrega la tabla layer y element.layerId (null = capa Principal: todo lo de antes).
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -71,6 +73,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         AutoMigration(from = 10, to = 11),
         AutoMigration(from = 11, to = 12),
         AutoMigration(from = 12, to = 13),
+        AutoMigration(from = 13, to = 14),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -85,10 +88,11 @@ abstract class GabNoteDatabase : RoomDatabase() {
     abstract fun pageTextDao(): com.gabi.gabnote.data.dao.PageTextDao
     abstract fun templateDao(): com.gabi.gabnote.data.dao.TemplateDao
     abstract fun linkDao(): com.gabi.gabnote.data.dao.LinkDao
+    abstract fun layerDao(): com.gabi.gabnote.data.dao.LayerDao
 
     companion object {
         /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
-        const val VERSION = 13
+        const val VERSION = 14
 
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")

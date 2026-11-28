@@ -51,6 +51,16 @@ try {
     const dl = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: l, kind: 'LINK', deleted_at: 2 }] })]);
     console.log('borrar enlace:', JSON.stringify(dl.rows[0].r), '; quedan:', (await c.query('select count(*) from link')).rows[0].count);
   }
+  if ((await c.query(`select to_regclass('public.layer') t`)).rows[0].t) {
+    const pg = (await c.query('select uid, notebook_uid from page limit 1')).rows[0];
+    const ly = '00000000-0000-4000-8000-000000000029';
+    const pl = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ layers: [{
+      uid: ly, notebook_uid: pg.notebook_uid, page_uid: pg.uid, name: 'Capa 2', sort_order: 1, visible: true, locked: false,
+      created_at: 1, updated_at: 1 }] })]);
+    console.log('push capa:', JSON.stringify(pl.rows[0].r), '; filas:', (await c.query('select count(*) from layer')).rows[0].count);
+    const dl = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: ly, kind: 'LAYER', deleted_at: 2 }] })]);
+    console.log('borrar capa:', JSON.stringify(dl.rows[0].r), '; quedan:', (await c.query('select count(*) from layer')).rows[0].count);
+  }
   const del = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: f, kind: 'FOLDER', deleted_at: 2 }] })]);
   console.log('borrar carpeta:', JSON.stringify(del.rows[0].r), '; quedan carpetas:', (await c.query('select count(*) from folder')).rows[0].count);
 } finally {

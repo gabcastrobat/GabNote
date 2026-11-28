@@ -46,7 +46,10 @@ class RemoteChanges {
     /** Etapa 28: llegó, cambió o se borró un enlace. */
     var linksChanged = false
 
-    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged && !templatesChanged && !linksChanged
+    /** Etapa 29a: llegó, cambió o se borró una capa. */
+    var layersChanged = false
+
+    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged && !templatesChanged && !linksChanged && !layersChanged
 
     fun merge(other: RemoteChanges) {
         notebooks += other.notebooks
@@ -54,6 +57,7 @@ class RemoteChanges {
         foldersChanged = foldersChanged || other.foldersChanged
         templatesChanged = templatesChanged || other.templatesChanged
         linksChanged = linksChanged || other.linksChanged
+        layersChanged = layersChanged || other.layersChanged
         other.added.forEach { (k, v) -> added.getOrPut(k) { HashSet() } += v }
         other.removed.forEach { (k, v) -> removed.getOrPut(k) { HashSet() } += v }
     }
@@ -121,6 +125,7 @@ class SyncApplier(
                     "FOLDER" -> applyFolder(body)
                     "TEMPLATE" -> applyTemplate(body, changes)
                     "LINK" -> applyLink(body, changes)
+                    "LAYER" -> applyLayer(body, changes)
                     "NOTEBOOK" -> applyNotebook(body, changes)
                     "PAGE" -> applyPage(body, changes)
                     "ELEMENT" -> applyElement(body, changes)
@@ -163,6 +168,15 @@ class SyncApplier(
             }
             "TAG" -> dao.tag(uid)?.let { dao.deleteTag(it.id) }
             // Etapa 24: los cuadernos de una carpeta borrada quedan en la raíz.
+            // Etapa 29a: la capa y lo que tenía (sus elementos también llegan borrados, uno por uno).
+            "LAYER" -> dao.layer(uid)?.let { layer ->
+                for (id in dao.elementIdsOfLayer(layer.id)) {
+                    deleteElement(id)
+                    changes.removed.getOrPut(layer.pageId) { HashSet() } += id
+                }
+                dao.deleteLayer(layer.id)
+                changes.layersChanged = true
+            }
             "LINK" -> dao.link(uid)?.let {
                 dao.deleteLink(it.id)
                 changes.linksChanged = true
@@ -187,6 +201,31 @@ class SyncApplier(
         dao.deleteTape(id)
         dao.deleteText(id)
         dao.deleteElement(id)
+    }
+
+    /** Capa (Etapa 29a): espera a su hoja; si cambió, gana el updated_at más reciente. */
+    private suspend fun applyLayer(b: JsonObject, changes: RemoteChanges): Boolean {
+        val l = json.decodeFromJsonElement(LayerDto.serializer(), b)
+        if (dao.tombstonedCount(listOf(l.uid, l.pageUid, l.notebookUid)) > 0) return true
+        val page = dao.page(l.pageUid) ?: return false
+        val local = dao.layer(l.uid)
+        if (local == null) {
+            dao.insertLayer(
+                com.gabi.gabnote.data.entity.LayerEntity(
+                    pageId = page.id, name = l.name, sortOrder = l.sortOrder, visible = l.visible, locked = l.locked,
+                    createdAt = l.createdAt, updatedAt = l.updatedAt, uid = l.uid,
+                )
+            )
+            changes.layersChanged = true
+            return true
+        }
+        val localPending = dao.pendingUpsert(SyncKind.LAYER.name, l.uid) > 0
+        if (localPending && local.updatedAt >= l.updatedAt) return true
+        if (local.name != l.name || local.sortOrder != l.sortOrder || local.visible != l.visible || local.locked != l.locked) {
+            dao.updateLayer(local.id, l.name, l.sortOrder, l.visible, l.locked, l.updatedAt)
+            changes.layersChanged = true
+        }
+        return true
     }
 
     /** Enlace (Etapa 28): espera a su hoja; si cambió, gana el updated_at más reciente. */
@@ -321,11 +360,15 @@ class SyncApplier(
         if (dao.element(e.uid) != null) return true // inmutable: ya está
         val page = dao.page(e.pageUid) ?: return false // espera a su hoja
         val type = runCatching { ElementType.valueOf(e.type) }.getOrNull() ?: return true
+        // Etapa 29a: su capa. La Principal (o ninguna) = null; otra, espera a que llegue.
+        val layerId = e.layerUid?.takeIf { it != com.gabi.gabnote.data.entity.LayerEntity.principalUid(e.pageUid) }?.let { lu ->
+            dao.layer(lu)?.id ?: if (dao.tombstonedCount(listOf(lu)) > 0) return true else return false
+        }
         val id = repository.newElementId()
         dao.insertElement(
             ElementEntity(
                 id = id, pageId = page.id, type = type, zIndex = e.zIndex, left = e.left, top = e.top,
-                right = e.right, bottom = e.bottom, createdAt = e.createdAt, uid = e.uid,
+                right = e.right, bottom = e.bottom, createdAt = e.createdAt, uid = e.uid, layerId = layerId,
             )
         )
         val d = e.data

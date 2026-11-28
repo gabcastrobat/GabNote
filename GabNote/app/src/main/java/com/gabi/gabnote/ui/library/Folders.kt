@@ -129,14 +129,18 @@ internal fun FolderCard(folder: FolderEntity, count: Int, onOpen: () -> Unit, on
 /** Carpeta en la lista del celular. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun FolderRow(folder: FolderEntity, count: Int, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+internal fun FolderRow(
+    folder: FolderEntity, count: Int, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit,
+    /** false en los resultados de búsqueda: solo abre. */
+    menu: Boolean = true,
+) {
+    var open by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White)
-            .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+            .combinedClickable(onClick = onOpen, onLongClick = { if (menu) open = true })
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -149,11 +153,11 @@ internal fun FolderRow(folder: FolderEntity, count: Int, onOpen: () -> Unit, onE
         ) { Text("📁", fontSize = 20.sp) }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(folder.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(cuadernos(count), color = Muted, fontSize = 13.sp)
+            if (count >= 0) Text(cuadernos(count), color = Muted, fontSize = 13.sp)
         }
-        Box {
-            MenuDots { menu = true }
-            FolderMenu(menu, { menu = false }, onEdit, onDelete)
+        if (menu) Box {
+            MenuDots { open = true }
+            FolderMenu(open, { open = false }, onEdit, onDelete)
         }
     }
 }

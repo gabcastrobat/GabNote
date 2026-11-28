@@ -151,8 +151,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val neighbourPdfPages: List<Int>
         get() = listOfNotNull(pages.getOrNull(pageIndex + 1)?.pdfPage, pages.getOrNull(pageIndex - 1)?.pdfPage)
 
+    /** Etapa 25a: al abrir este cuaderno, ir a esta etiqueta en vez de a la primera hoja. */
+    var openAtTag: TagEntity? = null
+
     fun open(id: Long) {
-        if (notebookId == id) return
+        if (notebookId == id) {
+            // Ya estaba abierto (p. ej. al volver de la búsqueda): solo ir a la etiqueta.
+            openAtTag?.takeIf { it.notebookId == id }?.let { openAtTag = null; goToTag(it) }
+            return
+        }
         commitPendingDelete()
         notebookId = id
         deletedRemotely = false
@@ -180,7 +187,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             pages = repository.pagesOf(id)
-            showPage(0)
+            val tag = openAtTag?.takeIf { it.notebookId == id }
+            openAtTag = null
+            if (tag != null && pages.any { it.id == tag.pageId }) goToTag(tag) else showPage(0)
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }

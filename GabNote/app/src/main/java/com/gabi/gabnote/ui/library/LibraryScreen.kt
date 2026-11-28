@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.dao.NotebookSummary
 import com.gabi.gabnote.data.entity.FolderEntity
+import com.gabi.gabnote.data.entity.TagEntity
 import androidx.compose.runtime.LaunchedEffect
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.ui.account.AccountButton
@@ -81,7 +83,14 @@ private class NotebookActions(
  * carpetas de un nivel, favoritos arriba de todo y orden elegible.
  */
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}, onSettings: () -> Unit = {}) {
+fun LibraryScreen(
+    vm: LibraryViewModel,
+    onOpen: (Long) -> Unit,
+    onAccount: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    /** Etapa 25a: abrir el cuaderno de una etiqueta, en su zona. */
+    onOpenTag: (TagEntity) -> Unit = {},
+) {
     val notebooks by vm.notebooks.collectAsState()
     val loadedFolders by vm.folders.collectAsState()
     val folders = loadedFolders.orEmpty()
@@ -107,6 +116,10 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
         if (vm.openFolder != null && loadedFolders != null && openFolder == null) vm.openFolder = null
     }
     androidx.activity.compose.BackHandler(enabled = vm.openFolder != null) { vm.openFolder = null }
+    // Etapa 25a: con algo escrito en la búsqueda, atrás la borra (antes que salir de la carpeta).
+    androidx.activity.compose.BackHandler(enabled = vm.query.isNotEmpty()) { vm.query = "" }
+    val allTags by vm.tags.collectAsState()
+    val results = vm.search(all, folders, allTags)
 
     // Lo que se muestra: en la raíz, favoritos, carpetas y los cuadernos sin carpeta; dentro de
     // una carpeta, sus cuadernos (los favoritos primero).
@@ -170,7 +183,17 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
         }
         RestoredNotice()
         InitialUploadCard()
-        if (compact) {
+        SearchBar(vm.query, onChange = { vm.query = it }, compact = compact)
+        if (results != null) {
+            SearchResultsList(
+                results = results,
+                compact = compact,
+                notebookActions = ::actions,
+                onOpenFolder = { id -> vm.query = ""; vm.openFolder = id },
+                onOpenTag = onOpenTag,
+                folderName = { id -> folders.firstOrNull { it.id == id }?.name },
+            )
+        } else if (compact) {
             androidx.compose.foundation.lazy.LazyColumn(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -695,4 +718,121 @@ private fun RestoredNotice() {
         text = { Text("GabNote quedó como estaba en el backup.") },
         confirmButton = { TextButton(onClick = { prefs.restoredAt = 0; at = 0 }) { Text("Entendido") } },
     )
+}
+
+// ---- Búsqueda por título (Etapa 25a) ---------------------------------------------------------
+
+/** Barra de búsqueda: filtra mientras se escribe, sin botón de buscar. */
+@Composable
+private fun SearchBar(query: String, onChange: (String) -> Unit, compact: Boolean) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        singleLine = true,
+        placeholder = { Text("Buscar cuadernos, carpetas y etiquetas", color = Muted) },
+        leadingIcon = { Text("🔍", fontSize = 18.sp) },
+        trailingIcon = if (query.isEmpty()) null else {
+            { TextButton(onClick = { onChange("") }) { Text("✕", fontSize = 18.sp, color = Muted) } }
+        },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 12.dp else 24.dp, vertical = 4.dp),
+    )
+}
+
+/** Resultados: cuadernos, carpetas y etiquetas (en una lista, en la tablet y en el celular). */
+@Composable
+private fun SearchResultsList(
+    results: LibraryViewModel.SearchResults,
+    compact: Boolean,
+    notebookActions: (NotebookSummary) -> NotebookActions,
+    onOpenFolder: (Long) -> Unit,
+    onOpenTag: (TagEntity) -> Unit,
+    folderName: (Long) -> String?,
+) {
+    androidx.compose.foundation.lazy.LazyColumn(
+        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (compact) Modifier else Modifier.padding(end = 0.dp)),
+    ) {
+        if (results.isEmpty) {
+            item(key = "none") {
+                Text("No hay nada con ese nombre.", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 24.dp))
+            }
+        }
+        if (results.notebooks.isNotEmpty()) {
+            item(key = "h-nb") { SectionTitle("Cuadernos") }
+            lazyItems(results.notebooks, key = { "nb-${it.id}" }) { nb ->
+                Column {
+                    NotebookRow(nb, notebookActions(nb))
+                    nb.folderId?.let(folderName)?.let { name ->
+                        Text("📁 $name", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 66.dp, top = 2.dp))
+                    }
+                }
+            }
+        }
+        if (results.folders.isNotEmpty()) {
+            item(key = "h-f") { SectionTitle("Carpetas") }
+            lazyItems(results.folders, key = { "f-${it.id}" }) { f ->
+                FolderRow(f, count = -1, onOpen = { onOpenFolder(f.id) }, onEdit = {}, onDelete = {}, menu = false)
+            }
+        }
+        if (results.tags.isNotEmpty()) {
+            item(key = "h-t") { SectionTitle("Etiquetas") }
+            lazyItems(results.tags, key = { "t-${it.tag.id}" }) { row -> TagResultRow(row) { onOpenTag(row.tag) } }
+        }
+    }
+}
+
+/** Una etiqueta encontrada: su miniatura, su nombre, el cuaderno y la hoja. */
+@Composable
+private fun TagResultRow(row: com.gabi.gabnote.data.dao.TagSearchRow, onOpen: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.tag.thumbFile) {
+        value = row.tag.thumbFile?.let { name ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    android.graphics.BitmapFactory.decodeFile(com.gabi.gabnote.data.media.MediaFiles.tagThumb(context, name).path)
+                        ?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 64.dp, height = 48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFFEEF0F5)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val image = thumb
+            if (image != null) {
+                androidx.compose.foundation.Image(
+                    image, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else Text("🏷️", fontSize = 20.sp)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(row.tag.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${row.notebookTitle} · Hoja ${row.pageNumber}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 22.sp, color = Muted)
+    }
 }

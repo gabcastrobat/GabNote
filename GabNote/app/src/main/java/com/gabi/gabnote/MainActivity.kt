@@ -51,6 +51,11 @@ class MainActivity : ComponentActivity() {
                         onOpen = { openNotebook = it },
                         onAccount = { showAccount = true },
                         onSettings = { showSettings = true },
+                        // Etapa 25a: resultado de etiqueta → el cuaderno, en esa zona.
+                        onOpenTag = { tag ->
+                            editorVm.openAtTag = tag
+                            openNotebook = tag.notebookId
+                        },
                     )
                 } else {
                     EditorScreen(

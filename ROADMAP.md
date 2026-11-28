@@ -21,7 +21,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **21 Backup** — Exportar e importar una copia completa de los cuadernos a un archivo local.
 - [x] **22 Cuadro de texto** — Escribir texto con teclado en un cuadro que se mueve y cambia de tamaño en la hoja.
 - [x] **23 Copiar y pegar entre hojas** — Copiar elementos seleccionados y pegarlos en otra hoja u otro cuaderno.
-- [ ] **24 Carpetas en la biblioteca** — Agrupar cuadernos en carpetas dentro de la biblioteca.
+- [x] **24 Carpetas en la biblioteca** — Agrupar cuadernos en carpetas dentro de la biblioteca.
 - [ ] **25a Búsqueda por título** — Buscar cuadernos y hojas por su nombre.
 - [ ] **25b Búsqueda en letra a mano** — Buscar palabras dentro de lo escrito a mano usando el reconocimiento sin internet.
 - [ ] **26 Plantillas propias** — Crear y guardar plantillas de hoja personalizadas a partir de una imagen o PDF.

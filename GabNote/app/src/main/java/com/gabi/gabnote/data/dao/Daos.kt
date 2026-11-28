@@ -389,7 +389,19 @@ interface TagDao {
 
     @Query("SELECT thumbFile FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun allThumbFiles(): List<String>
+
+    /** Todas las etiquetas, con su cuaderno y el número de su hoja (Etapa 25a, búsqueda). */
+    @Query(
+        "SELECT t.*, n.title AS notebookTitle, " +
+            "(SELECT COUNT(*) FROM page p2 WHERE p2.notebookId = p.notebookId AND " +
+            "(p2.position < p.position OR (p2.position = p.position AND p2.uid < p.uid))) + 1 AS pageNumber " +
+            "FROM tag t JOIN page p ON p.id = t.pageId JOIN notebook n ON n.id = t.notebookId ORDER BY t.name"
+    )
+    fun observeAllForSearch(): Flow<List<TagSearchRow>>
 }
+
+/** Etiqueta para la búsqueda de la biblioteca. */
+class TagSearchRow(@Embedded val tag: TagEntity, val notebookTitle: String, val pageNumber: Int)
 
 /**
  * Outbox y lápidas (Etapa 15). Se llama siempre dentro de la misma transacción que el cambio

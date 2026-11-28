@@ -589,6 +589,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     fun observeTags(notebookId: Long): Flow<List<TagEntity>> = db.tagDao().observeForNotebook(notebookId)
 
+    /** Etapa 25a: todas las etiquetas, para buscarlas desde la biblioteca. */
+    fun observeAllTags(): Flow<List<com.gabi.gabnote.data.dao.TagSearchRow>> = db.tagDao().observeAllForSearch()
+
     suspend fun addTag(tag: TagEntity): Long = run {
         db.withTransaction {
             val id = db.tagDao().insert(tag)

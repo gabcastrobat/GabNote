@@ -34,6 +34,37 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val folders: StateFlow<List<com.gabi.gabnote.data.entity.FolderEntity>?> =
         repository.observeFolders().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    // ---- Búsqueda por título (Etapa 25a) --------------------------------------------------------
+
+    /** Lo que se escribe en la barra de búsqueda; filtra mientras se escribe. */
+    var query by mutableStateOf("")
+
+    val tags: StateFlow<List<com.gabi.gabnote.data.dao.TagSearchRow>> =
+        repository.observeAllTags().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Resultados de la búsqueda: cuadernos, carpetas y etiquetas cuyo nombre tiene todas las palabras. */
+    class SearchResults(
+        val notebooks: List<NotebookSummary>,
+        val folders: List<com.gabi.gabnote.data.entity.FolderEntity>,
+        val tags: List<com.gabi.gabnote.data.dao.TagSearchRow>,
+    ) {
+        val isEmpty get() = notebooks.isEmpty() && folders.isEmpty() && tags.isEmpty()
+    }
+
+    fun search(
+        notebooks: List<NotebookSummary>,
+        folders: List<com.gabi.gabnote.data.entity.FolderEntity>,
+        tags: List<com.gabi.gabnote.data.dao.TagSearchRow>,
+    ): SearchResults? {
+        val words = TitleSearch.words(query)
+        if (words.isEmpty()) return null
+        return SearchResults(
+            notebooks = sorted(notebooks.filter { TitleSearch.matches(it.title, words) }).sortedBy { !it.favorite },
+            folders = folders.filter { TitleSearch.matches(it.name, words) },
+            tags = tags.filter { TitleSearch.matches(it.tag.name, words) },
+        )
+    }
+
     /** Carpeta abierta (null = raíz). Se conserva al entrar y salir de un cuaderno. */
     var openFolder by mutableStateOf<Long?>(null)
 

@@ -1,0 +1,60 @@
+package com.gabi.gabnote.data.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import com.gabi.gabnote.data.db.SQL_UUID
+
+/**
+ * Lo que necesita [com.gabi.gabnote.sync.RestoreReconciler] (Etapa 21) para dejar la nube igual
+ * que un backup restaurado: dar uid nuevos a lo que la nube ya borró y marcar como más reciente
+ * lo que la nube cambió después del backup.
+ */
+@Dao
+interface RestoreDao {
+
+    // ---- uid nuevos (un borrado en la nube es para siempre: lo que vuelve, vuelve con otro uid) ---
+
+    @Query("UPDATE notebook SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyNotebook(id: Long)
+
+    @Query("UPDATE page SET uid = $SQL_UUID WHERE notebookId = :notebookId")
+    suspend fun rekeyPagesOfNotebook(notebookId: Long)
+
+    @Query("UPDATE element SET uid = $SQL_UUID WHERE pageId IN (SELECT id FROM page WHERE notebookId = :notebookId)")
+    suspend fun rekeyElementsOfNotebook(notebookId: Long)
+
+    @Query("UPDATE tag SET uid = $SQL_UUID WHERE notebookId = :notebookId")
+    suspend fun rekeyTagsOfNotebook(notebookId: Long)
+
+    @Query("UPDATE page SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyPage(id: Long)
+
+    @Query("UPDATE element SET uid = $SQL_UUID WHERE pageId = :pageId")
+    suspend fun rekeyElementsOfPage(pageId: Long)
+
+    @Query("UPDATE tag SET uid = $SQL_UUID WHERE pageId = :pageId")
+    suspend fun rekeyTagsOfPage(pageId: Long)
+
+    @Query("UPDATE element SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyElement(id: Long)
+
+    @Query("UPDATE tag SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyTag(id: Long)
+
+    // ---- El backup gana sobre los cambios de la nube posteriores -----------------------------
+
+    @Query("UPDATE notebook SET updatedAt = :now WHERE uid IN (:uids) AND updatedAt < :now")
+    suspend fun touchNotebooks(uids: List<String>, now: Long)
+
+    @Query("UPDATE page SET updatedAt = :now WHERE uid IN (:uids) AND updatedAt < :now")
+    suspend fun touchPages(uids: List<String>, now: Long)
+
+    // ---- Lo que ya existe aquí ----------------------------------------------------------------
+
+    @Query(
+        "SELECT uid FROM notebook WHERE uid IN (:uids) UNION SELECT uid FROM page WHERE uid IN (:uids) " +
+            "UNION SELECT uid FROM element WHERE uid IN (:uids) UNION SELECT uid FROM tag WHERE uid IN (:uids) " +
+            "UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
+    )
+    suspend fun knownUids(uids: List<String>): List<String>
+}

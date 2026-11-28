@@ -41,7 +41,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         SyncInboxEntity::class,
         SyncStateEntity::class,
     ],
-    version = 7,
+    version = GabNoteDatabase.VERSION,
     exportSchema = true,
     // v2 (Etapa 6) solo agrega tablas: Room migra solo, sin tocar lo ya guardado.
     // v3 (Etapa 7) agrega la tabla de textos.
@@ -64,8 +64,12 @@ abstract class GabNoteDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun syncDao(): SyncDao
     abstract fun syncApplyDao(): SyncApplyDao
+    abstract fun restoreDao(): com.gabi.gabnote.data.dao.RestoreDao
 
     companion object {
+        /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
+        const val VERSION = 7
+
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")
                 .addMigrations(MIGRATION_4_5)

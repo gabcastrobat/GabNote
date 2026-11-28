@@ -1,0 +1,114 @@
+package com.gabi.gabnote.sync
+
+import android.util.Log
+import androidx.room.withTransaction
+import com.gabi.gabnote.data.db.GabNoteDatabase
+import com.gabi.gabnote.data.entity.SyncKind
+import com.gabi.gabnote.data.entity.SyncOp
+import com.gabi.gabnote.data.entity.SyncOutboxEntity
+import com.gabi.gabnote.data.entity.SyncStateEntity
+import com.gabi.gabnote.data.entity.TombstoneEntity
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * Después de restaurar un backup con la nube activa (Etapa 21): deja la nube igual que el backup.
+ *
+ * "Restaurar reemplaza todo" vale para todos los dispositivos de la cuenta. Sin este paso, la
+ * siguiente bajada traería los borrados posteriores al backup y volvería a borrar lo restaurado.
+ *
+ * Mira solo lo que la nube recibió después del backup (desde el cursor de bajada que trae la base
+ * restaurada) y, sin aplicarlo:
+ * - Lo que la nube borró y el backup tiene: vuelve con uid nuevos (en la nube un borrado es para
+ *   siempre), con todo lo que cuelga de él.
+ * - Lo que la nube tiene y el backup no (se creó después): se borra, aquí y en la nube.
+ * - Títulos, colores y plantillas que la nube cambió después: gana el backup (se marcan como más
+ *   recientes).
+ * Luego todo entra al outbox (la nube ignora lo que ya tiene igual) y el cursor salta al final.
+ */
+class RestoreReconciler(private val db: GabNoteDatabase, private val remote: RemoteStore) {
+
+    class Result(val revived: Int, val removed: Int)
+
+    /** Lanza [RemoteException] si la nube no responde (se reintenta en la próxima sincronización). */
+    suspend fun run(): Result {
+        val apply = db.syncApplyDao()
+        val start = SyncCursor.decode(apply.state(SyncApplier.CURSOR_KEY))
+        val upserted = LinkedHashMap<String, SyncKind>()
+        val deleted = LinkedHashMap<String, SyncKind>()
+        var cursor = start
+        while (true) {
+            val page = remote.pullSince(cursor, SyncApplier.PAGE_SIZE)
+            for (item in page.items) {
+                val uid = (item.body["uid"] as? JsonPrimitive)?.content ?: continue
+                if (item.kind == "DELETE") {
+                    val kind = (item.body["kind"] as? JsonPrimitive)?.content
+                        ?.let { runCatching { SyncKind.valueOf(it) }.getOrNull() } ?: continue
+                    deleted[uid] = kind
+                } else {
+                    val kind = runCatching { SyncKind.valueOf(item.kind) }.getOrNull() ?: continue
+                    upserted[uid] = kind
+                }
+            }
+            val moved = page.cursor != cursor
+            cursor = page.cursor
+            if (!page.hasMore || !moved) break
+        }
+
+        return db.withTransaction {
+            val now = System.currentTimeMillis()
+            val restore = db.restoreDao()
+            val sync = db.syncDao()
+
+            // 1) Lo borrado en la nube que el backup tiene: vuelve con uid nuevos.
+            var revived = 0
+            val oldUids = ArrayList<TombstoneEntity>()
+            for ((uid, kind) in deleted) {
+                when (kind) {
+                    SyncKind.NOTEBOOK -> apply.notebook(uid)?.let { nb ->
+                        restore.rekeyNotebook(nb.id)
+                        restore.rekeyPagesOfNotebook(nb.id)
+                        restore.rekeyElementsOfNotebook(nb.id)
+                        restore.rekeyTagsOfNotebook(nb.id)
+                        revived++
+                    }
+                    SyncKind.PAGE -> apply.page(uid)?.let { p ->
+                        restore.rekeyPage(p.id)
+                        restore.rekeyElementsOfPage(p.id)
+                        restore.rekeyTagsOfPage(p.id)
+                        revived++
+                    }
+                    SyncKind.ELEMENT -> apply.element(uid)?.let { restore.rekeyElement(it.id); revived++ }
+                    SyncKind.TAG -> apply.tag(uid)?.let { restore.rekeyTag(it.id); revived++ }
+                }
+                // El uid viejo queda como lápida: si algo suyo llega tarde, se descarta.
+                oldUids += TombstoneEntity(uid, kind, now)
+            }
+            sync.insertTombstones(oldUids)
+
+            // 2) Lo que se creó después del backup (en cualquier dispositivo): se borra en la nube.
+            val candidates = upserted.filterKeys { it !in deleted }
+            val known = HashSet<String>()
+            for (chunk in candidates.keys.chunked(CHUNK)) known += restore.knownUids(chunk)
+            val extra = candidates.filterKeys { it !in known }
+            sync.insertTombstones(extra.map { (uid, kind) -> TombstoneEntity(uid, kind, now) })
+            sync.insertOutbox(extra.map { (uid, kind) -> SyncOutboxEntity(kind = kind, uid = uid, op = SyncOp.DELETE, createdAt = now) })
+
+            // 3) Lo que la nube cambió después y el backup tiene: gana el backup.
+            val changed = candidates.filterKeys { it in known }
+            for (chunk in changed.filterValues { it == SyncKind.NOTEBOOK }.keys.chunked(CHUNK)) restore.touchNotebooks(chunk, now)
+            for (chunk in changed.filterValues { it == SyncKind.PAGE }.keys.chunked(CHUNK)) restore.touchPages(chunk, now)
+
+            // 4) Todo lo del backup se vuelve a subir (con sus archivos) y el cursor salta al final.
+            sync.seedAll(now)
+            sync.seedAllFiles(now)
+            apply.putState(SyncStateEntity(SyncApplier.CURSOR_KEY, cursor.encode()))
+
+            Log.i(SyncManager.TAG, "Backup restaurado en la nube: $revived recuperados, ${extra.size} borrados")
+            Result(revived, extra.size)
+        }
+    }
+
+    private companion object {
+        const val CHUNK = 900
+    }
+}

@@ -163,6 +163,12 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
     suspend fun runOnce() = runMutex.withLock {
         if (auth.session.value == null) return
         try {
+            // Etapa 21: después de restaurar un backup, primero la nube queda igual que el backup.
+            if (prefs.restoreReconcile) {
+                RestoreReconciler(db, remote).run()
+                prefs.restoreReconcile = false
+                requestFileUpload()
+            }
             if (!engine.paused.value) engine.pushAll()
             applier.pullAll { changes -> _remoteChanges.tryEmit(changes) }
             lastError.value = null

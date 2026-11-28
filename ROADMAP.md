@@ -2,6 +2,8 @@
 
 Cada etapa se marca como hecha (`[x]`) cuando Gabi la confirma en la tablet.
 
+Las etapas con "a" y "b" son una función partida en dos: son dos entregas separadas.
+
 ## Hechas o en curso (rama `sync`)
 
 Las etapas 1–14 se hicieron antes de este archivo.
@@ -11,11 +13,11 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **17 Archivos** — Subida de fotos, stickers y PDF, descarga perezosa y limpieza segura.
 - [x] **18 Bajada y conflictos** — Bajar cambios de otros dispositivos y resolver conflictos.
 - [ ] **19 Versión para celular** *(en curso)* — Modo dedo, barra compacta y biblioteca de una columna para pantallas pequeñas.
+- [x] **20a Panel de hojas** — Panel lateral con miniaturas de todas las hojas del cuaderno para verlas y saltar entre ellas.
+- [x] **20b Acciones de hojas** — Agregar, duplicar, borrar y reordenar hojas desde el panel.
 
 ## Pendientes
 
-- [ ] **20a Panel de hojas** — Panel lateral con miniaturas de todas las hojas del cuaderno para verlas y saltar entre ellas.
-- [ ] **20b Acciones de hojas** — Agregar, duplicar, borrar y reordenar hojas desde el panel.
 - [ ] **21 Backup** — Exportar e importar una copia completa de los cuadernos a un archivo local.
 - [ ] **22 Cuadro de texto** — Escribir texto con teclado en un cuadro que se mueve y cambia de tamaño en la hoja.
 - [ ] **23 Copiar y pegar entre hojas** — Copiar elementos seleccionados y pegarlos en otra hoja u otro cuaderno.
@@ -34,3 +36,145 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
 - [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura.
 - [ ] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
+
+## Detalle de cada etapa
+
+Viene del plan de Gabi (etapas 17–33), con la numeración de este archivo. Equivalencias con el
+plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 → 26, 23 → 27, 24 → 28,
+25a/b → 29a/b, 26a/b → 30a/b, 27 → 31, 28 → 32, 31 → 33, 32 → 34, 33 → 35. La 29 del plan
+(celular) quedó dentro de la 19, y la 30a/30b (sincronización) ya se hizo en las etapas 15–18.
+
+### 21 — Backup y restaurar (la v0.1 lo tenía; la versión con Room no)
+- Exportar: un .zip con la base de datos (haz checkpoint del WAL antes), y las carpetas de
+  fotos, PDF, etiquetas y miniaturas. Lo guardo donde elija con el selector de archivos.
+- Restaurar: desde un .zip, con aviso de que reemplaza todo. Revisa que la versión del
+  esquema sea compatible; si es vieja, corre las migraciones.
+- Automático: una vez al día con WorkManager en una carpeta que elijo. Guarda los últimos 7.
+- Pantalla de ajustes con: último backup, botón "Hacer backup ahora", restaurar, carpeta.
+- Prueba: hago backup, borro un cuaderno, restauro y vuelve completo con sus fotos.
+
+### 22 — Cuadro de texto con teclado
+- Herramienta "Texto" en la barra. Toco con el lápiz y aparece una caja con el teclado.
+- La caja tiene ancho ajustable y crece de alto sola al escribir o al subir la letra.
+- Opciones: tamaño, color (el selector que ya existe), negrita, fuente (sistema, Caveat,
+  Patrick Hand).
+- Doble toque con el lápiz sobre una caja la vuelve a editar. El lazo la mueve y escala.
+- Guárdala como ElementType.TEXT. Si hace falta cambiar text_data, haz la migración sin
+  romper los textos de "letra bonita" que ya existen.
+- En el PDF exportado debe salir como texto real, no como imagen.
+
+### 23 — Copiar y pegar entre hojas
+- "Copiar" del lazo guarda la selección en un portapapeles interno (no la duplica en la hoja).
+- Botón "Pegar" en la barra cuando hay algo copiado. Pega en la hoja actual, en otra hoja o
+  en otro cuaderno, centrado en la vista. Lo pegado queda seleccionado para moverlo.
+- Si el portapapeles del sistema tiene texto, "Pegar" crea un cuadro de texto (Etapa 22).
+  Si tiene una imagen, la inserta como foto.
+- Pegar es una sola acción de deshacer.
+- El duplicado actual del lazo (copiar en la misma hoja) sigue funcionando igual.
+
+### 24 — Carpetas en la biblioteca
+- Carpetas de un solo nivel (por materia), con nombre y color. Tabla folder y
+  notebook.folderId con migración.
+- Mover un cuaderno a una carpeta desde su menú. Los cuadernos sin carpeta quedan en la raíz.
+- Favoritos (estrella) arriba de todo.
+- Ordenar por: última edición, nombre, creación. Recuerda la elección.
+- Borrar una carpeta pregunta si mover sus cuadernos a la raíz o borrarlos.
+
+### 25a — Búsqueda por título
+- Barra de búsqueda en la biblioteca: busca en nombres de cuadernos, carpetas y etiquetas,
+  sin importar tildes ni mayúsculas.
+- Resultado de etiqueta: abre el cuaderno en esa zona (usa goToTag).
+- Filtra mientras escribo, sin botón de buscar.
+- No hagas aquí la búsqueda en letra a mano (es la 25b).
+
+### 25b — Búsqueda en letra a mano
+- Indexa cada hoja con ML Kit Digital Ink (es) en segundo plano y guarda el texto en una
+  tabla FTS4 de Room (pageId, texto, updatedAt).
+- Reindexa solo hojas cuyo updatedAt cambió, y solo con la app inactiva o cargando, para
+  no trabar la escritura en el Helio G88.
+- La búsqueda de la 25a ahora también muestra hojas: miniatura, cuaderno y fragmento.
+- Al abrir un resultado, marca un momento la zona donde está la palabra.
+- Si el modelo de español no está descargado, ofrécelo (ya existe downloadModel).
+- Dime cuánto tarda en indexar un cuaderno de 50 hojas.
+
+### 26 — Plantillas propias
+- En el selector de formato, además de los 6 que existen, un botón "Importar plantilla":
+  elijo una imagen o un PDF (cada página es una plantilla). Se copia a filesDir/templates.
+- Tabla template (id, nombre, archivo, ancho y alto). page.templateId guarda "img:<id>" y
+  PageTemplate.fromId sigue devolviendo BLANK si no la encuentra.
+- La plantilla se ajusta al tamaño de la hoja sin deformarse y sale en el PDF exportado.
+- Renombrar y borrar plantillas. Si una hoja usa una plantilla borrada, queda blanca.
+- Al crear un cuaderno puedo elegir una plantilla propia para todas sus hojas.
+
+### 27 — Hoja que se alarga
+- Opción por cuaderno: "Hojas normales" o "Hoja continua".
+- En hoja continua, cuando escribo a menos de 1/4 del borde de abajo, la hoja crece media
+  altura más (actualiza page.heightPt). El dedo desplaza en vertical.
+- En este modo deslizar no cambia de hoja; para hoja nueva hay un botón.
+- El fondo (rayado, cuadrícula, etc.) se repite hasta el nuevo alto.
+- Al exportar, la hoja larga se parte en páginas del tamaño normal.
+- Cuida el rendimiento: dibuja solo lo que está en pantalla.
+
+### 28 — Hipervínculos
+- En el menú del lazo, "Enlazar": a otra hoja de este cuaderno, a otro cuaderno o a una URL.
+- Tabla link (pageId, caja, tipo, destino). La zona se ve con un subrayado suave y un ícono.
+- Tocar el enlace con el dedo lo abre. Mantener presionado: editar o quitar.
+- Si al exportar a PDF no se pueden incluir enlaces con PdfDocument, dímelo y propón
+  alternativa antes de cambiar de librería.
+
+### 29a — Capas
+- Tabla layer (pageId, nombre, orden, visible, bloqueada). element.layerId con migración:
+  todo lo que existe pasa a la capa "Principal".
+- Panel de capas: agregar, renombrar, ocultar, bloquear, reordenar y borrar (con aviso).
+- Se dibuja en la capa activa. Lo de una capa bloqueada no se borra ni se selecciona.
+- El fondo de PDF y la plantilla quedan debajo de todas las capas.
+- El resaltador sigue debajo de la tinta, pero dentro de su capa.
+- Mover cosas de una capa a otra es la 29b.
+
+### 29b — Mover entre capas
+- En el menú del lazo, "Mover a capa" con la lista de capas. Es una sola acción de deshacer.
+- Al exportar PDF, pregunta si incluir las capas ocultas (como hoy se hace con las cintas).
+
+### 30a — Grabar audio
+- Botón de grabar en el editor. Pide el permiso de micrófono la primera vez.
+- Graba en AAC con un servicio en primer plano, para que no se corte al apagar la pantalla
+  ni al cambiar de hoja. Máximo 120 min por grabación.
+- Tabla recording (notebookId, archivo, duración, fecha). Las grabaciones entran al backup.
+- Lista de grabaciones del cuaderno con reproducir, pausar, adelantar 10 s, velocidad y borrar.
+
+### 30b — Trazos sincronizados con el audio
+- Mientras se graba, guarda en cada trazo el segundo de la grabación en que se hizo.
+- Al reproducir, los trazos se van resaltando cuando "suenan".
+- Con el reproductor abierto, tocar un trazo con el dedo salta a ese momento del audio.
+
+### 31 — Exportar PNG y compartir
+- Exportar la hoja actual como PNG, a 2x de resolución.
+- Exportar a PDF un rango de hojas (desde–hasta), no solo el cuaderno entero.
+- Botón "Compartir" que manda el archivo con la hoja de compartir de Android (el
+  FileProvider ya existe).
+- El diálogo de exportar deja elegir: formato, rango, con o sin cintas.
+
+### 32 — Material al lado
+- En el editor, botón "Abrir al lado": un panel a la derecha con un PDF o con otro cuaderno,
+  solo para leer. El divisor se arrastra para cambiar el ancho.
+- En el panel el dedo pasa páginas y hace zoom. El lápiz sigue escribiendo en mi hoja.
+- Revisa que GabNote funcione bien en pantalla dividida de Android y con un video de
+  YouTube en picture-in-picture encima.
+
+### 33 — Resumen de audio con IA (opcional)
+- Antes de programar, propón cómo transcribir y resumir las grabaciones de la Etapa 30a: qué
+  se puede hacer en la tablet sin internet y qué necesita una API, con el costo por hora de
+  audio de cada opción. No quiero pagar suscripción. Espera a que elija.
+- Después: botón "Resumir" en cada grabación, el resumen se guarda junto a ella y lo puedo
+  pegar en la hoja como cuadro de texto (Etapa 22).
+- La clave de la API va en ajustes, nunca en el código ni en el repo.
+
+### 34 — Modo oscuro
+- Ajuste: claro, oscuro o seguir al sistema. Aplica a biblioteca, barras y paneles.
+- Opción aparte "Hoja oscura": fondo de hoja oscuro y la tinta negra se ve blanca.
+  Es solo de pantalla: lo guardado y el PDF exportado no cambian.
+
+### 35 — Modo presentación
+- Botón que oculta barras y paneles y deja solo la hoja, el láser y pasar hoja.
+- Si detecta que estoy proyectando la pantalla (DisplayManager), ofrece activarlo.
+- Salgo con un toque en una esquina o con el botón atrás.

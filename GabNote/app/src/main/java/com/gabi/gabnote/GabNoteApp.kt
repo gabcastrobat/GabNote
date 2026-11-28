@@ -12,6 +12,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class GabNoteApp : Application() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        // Etapa 21: si se confirmó restaurar un backup, se reemplaza la base antes de que nadie
+        // (ni WorkManager) la abra. Es lo primero que corre en el proceso.
+        com.gabi.gabnote.backup.Backup.applyPendingRestore(this)
+    }
+
     /** La base se abre la primera vez que alguien la pide, no al arrancar. */
     val database: GabNoteDatabase by lazy { GabNoteDatabase.create(this) }
     val repository: NoteRepository by lazy { NoteRepository(database) }
@@ -36,6 +43,8 @@ class GabNoteApp : Application() {
             sync.remoteChanges.collect { thumbnails.invalidate(it.added.keys + it.removed.keys) }
         }
         sync.start()
+        // Etapa 21: backup diario (si hay carpeta elegida).
+        com.gabi.gabnote.backup.AutoBackup.schedule(this)
         // Miniaturas de hojas que ya no existen (cuadernos borrados).
         appScope.launch { thumbnails.prune(repository.allPageIds()) }
     }

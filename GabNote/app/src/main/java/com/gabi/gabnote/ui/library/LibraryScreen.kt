@@ -66,7 +66,7 @@ private val Accent = Color(0xFF3F51B5)
 
 /** Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. */
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}) {
+fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}, onSettings: () -> Unit = {}) {
     val notebooks by vm.notebooks.collectAsState()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<NotebookSummary?>(null) }
@@ -97,8 +97,13 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             // Etapa 16: cuenta para sincronizar.
             // Etapa 18: estado de la sincronización.
             Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
-            Box(Modifier.padding(top = 20.dp, end = 24.dp)) { AccountButton(onClick = onAccount) }
+            Box(Modifier.padding(top = 20.dp)) { AccountButton(onClick = onAccount) }
+            // Etapa 21: ajustes (backup y restaurar).
+            Box(Modifier.padding(top = 20.dp, end = if (compact) 8.dp else 24.dp)) {
+                TextButton(onClick = onSettings) { Text("⚙️", fontSize = 20.sp) }
+            }
         }
+        RestoredNotice()
         InitialUploadCard()
         if (compact) {
             androidx.compose.foundation.lazy.LazyColumn(
@@ -532,4 +537,19 @@ private fun NotebookRow(
             }
         }
     }
+}
+
+/** Aviso, una sola vez, de que se restauró un backup (Etapa 21). */
+@Composable
+private fun RestoredNotice() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { com.gabi.gabnote.backup.BackupPrefs(context) }
+    var at by remember { mutableStateOf(prefs.restoredAt) }
+    if (at == 0L) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { prefs.restoredAt = 0; at = 0 },
+        title = { Text("Backup restaurado") },
+        text = { Text("GabNote quedó como estaba en el backup.") },
+        confirmButton = { TextButton(onClick = { prefs.restoredAt = 0; at = 0 }) { Text("Entendido") } },
+    )
 }

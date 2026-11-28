@@ -147,7 +147,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         viewModelScope.launch {
             try {
-                val page = repository.addPage(id, pages.size, currentTemplate)
+                val page = repository.addPage(id, currentTemplate)
                 pages = pages + page
                 showPage(pages.lastIndex)
             } finally {

@@ -78,8 +78,16 @@ dependencies {
 
     implementation(libs.mlkit.digital.ink)
 
+    // room-testing (pruebas de migración) necesita kotlinx-serialization 1.8; la app traía 1.7.3
+    // y Gradle obliga a las pruebas a usar la misma versión que la app.
+    constraints {
+        implementation(libs.kotlinx.serialization.core)
+    }
+
     testImplementation(libs.junit)
     // Pruebas en la tablet (se corren con "am instrument", sin desinstalar la app).
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
+    // Etapa 15: MigrationTestHelper para probar la migración 4→5.
+    androidTestImplementation(libs.room.testing)
 }

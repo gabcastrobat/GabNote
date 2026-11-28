@@ -27,6 +27,10 @@ import com.gabi.gabnote.data.entity.ElementType
 import com.gabi.gabnote.data.entity.NotebookEntity
 import com.gabi.gabnote.data.entity.PageEntity
 import com.gabi.gabnote.data.entity.StrokeDataEntity
+import com.gabi.gabnote.data.entity.SyncKind
+import com.gabi.gabnote.data.entity.SyncOp
+import com.gabi.gabnote.data.entity.SyncOutboxEntity
+import com.gabi.gabnote.data.entity.TombstoneEntity
 import com.gabi.gabnote.tools.PageTemplate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -79,6 +83,20 @@ class NoteRepository(private val db: GabNoteDatabase) {
         return result.await()
     }
 
+    // ---- Outbox y lápidas (Etapa 15) -----------------------------------------------------------
+    // Siempre se llaman dentro de la transacción del cambio que registran.
+
+    private suspend fun recordUpserts(kind: SyncKind, uids: List<String>, now: Long) {
+        if (uids.isEmpty()) return
+        db.syncDao().insertOutbox(uids.map { SyncOutboxEntity(kind = kind, uid = it, op = SyncOp.UPSERT, createdAt = now) })
+    }
+
+    private suspend fun recordDeletes(kind: SyncKind, uids: List<String>, now: Long) {
+        if (uids.isEmpty()) return
+        db.syncDao().insertTombstones(uids.map { TombstoneEntity(uid = it, kind = kind, deletedAt = now) })
+        db.syncDao().insertOutbox(uids.map { SyncOutboxEntity(kind = kind, uid = it, op = SyncOp.DELETE, createdAt = now) })
+    }
+
     // ---- Ids de elementos: únicos en toda la base ---------------------------------------------
 
     private val nextElementId = AtomicLong(-1)
@@ -100,16 +118,18 @@ class NoteRepository(private val db: GabNoteDatabase) {
     suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val id = db.notebookDao().insert(
-                NotebookEntity(
-                    title = title,
-                    coverColor = coverColor,
-                    sortOrder = db.notebookDao().minSortOrder() - 1, // los nuevos, arriba
-                    createdAt = now,
-                    updatedAt = now,
-                )
+            val notebook = NotebookEntity(
+                title = title,
+                coverColor = coverColor,
+                sortOrder = db.notebookDao().minSortOrder() - 1, // los nuevos, arriba
+                createdAt = now,
+                updatedAt = now,
             )
-            db.pageDao().insert(newPage(id, 0, template, now))
+            val id = db.notebookDao().insert(notebook)
+            val page = newPage(id, 0.0, template, now)
+            db.pageDao().insert(page)
+            recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
+            recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
             id
         }
     }
@@ -121,17 +141,19 @@ class NoteRepository(private val db: GabNoteDatabase) {
     suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val id = db.notebookDao().insert(
-                NotebookEntity(
-                    title = title,
-                    coverColor = coverColor,
-                    sortOrder = db.notebookDao().minSortOrder() - 1,
-                    createdAt = now,
-                    updatedAt = now,
-                    pdfFile = file,
-                )
+            val notebook = NotebookEntity(
+                title = title,
+                coverColor = coverColor,
+                sortOrder = db.notebookDao().minSortOrder() - 1,
+                createdAt = now,
+                updatedAt = now,
+                pdfFile = file,
             )
-            db.pageDao().insertAll(List(pageCount) { i -> newPage(id, i, PageTemplate.BLANK, now).copy(pdfPage = i) })
+            val id = db.notebookDao().insert(notebook)
+            val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK, now).copy(pdfPage = i) }
+            db.pageDao().insertAll(pages)
+            recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
+            recordUpserts(SyncKind.PAGE, pages.map { it.uid }, now)
             id
         }
     }
@@ -139,14 +161,24 @@ class NoteRepository(private val db: GabNoteDatabase) {
     suspend fun notebook(id: Long): NotebookEntity? = run { db.notebookDao().get(id) }
 
     fun renameNotebook(id: Long, title: String) = enqueue {
-        db.notebookDao().rename(id, title, System.currentTimeMillis())
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().rename(id, title, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
     }
 
     fun deleteNotebook(context: Context, id: Long) = enqueue {
-        val pdf = db.notebookDao().get(id)?.pdfFile
-        db.notebookDao().deleteWithContent(id)
-        // La copia del PDF ya no la usa nadie.
-        if (pdf != null) PdfFiles.file(context, pdf).delete()
+        val notebook = db.notebookDao().get(id) ?: return@enqueue
+        val pdf = notebook.pdfFile
+        val pdfUnused = db.withTransaction {
+            db.notebookDao().deleteWithContent(id)
+            // Una sola lápida: borrar el cuaderno borra todo lo que tiene (y gana sobre ediciones dentro).
+            recordDeletes(SyncKind.NOTEBOOK, listOf(notebook.uid), System.currentTimeMillis())
+            pdf != null && db.notebookDao().countUsingPdf(pdf) == 0
+        }
+        // La copia del PDF ya no la usa nadie (con nombre por hash, otro cuaderno podría compartirla).
+        if (pdf != null && pdfUnused) PdfFiles.file(context, pdf).delete()
     }
 
     // ---- Hojas ------------------------------------------------------------------------------
@@ -155,26 +187,39 @@ class NoteRepository(private val db: GabNoteDatabase) {
         val pages = db.pageDao().pagesOf(notebookId)
         // Un cuaderno nunca queda sin hojas.
         pages.ifEmpty {
-            val page = newPage(notebookId, 0, PageTemplate.BLANK, System.currentTimeMillis())
-            listOf(page.copy(id = db.pageDao().insert(page)))
+            val now = System.currentTimeMillis()
+            val page = newPage(notebookId, 0.0, PageTemplate.BLANK, now)
+            db.withTransaction {
+                val id = db.pageDao().insert(page)
+                recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
+                listOf(page.copy(id = id))
+            }
         }
     }
 
-    suspend fun addPage(notebookId: Long, position: Int, template: PageTemplate): PageEntity = run {
-        val now = System.currentTimeMillis()
-        val page = newPage(notebookId, position, template, now)
-        val id = db.pageDao().insert(page)
-        db.notebookDao().touch(notebookId, now)
-        page.copy(id = id)
+    /** Hoja nueva al final del cuaderno. */
+    suspend fun addPage(notebookId: Long, template: PageTemplate): PageEntity = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val position = (db.pageDao().maxPosition(notebookId) ?: -1.0) + 1.0
+            val page = newPage(notebookId, position, template, now)
+            val id = db.pageDao().insert(page)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
+            page.copy(id = id)
+        }
     }
 
     fun setTemplate(notebookId: Long, pageId: Long, template: PageTemplate) = enqueue {
-        val now = System.currentTimeMillis()
-        db.pageDao().setTemplate(pageId, template.id, now)
-        db.notebookDao().touch(notebookId, now)
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.pageDao().setTemplate(pageId, template.id, now)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
+        }
     }
 
-    private fun newPage(notebookId: Long, position: Int, template: PageTemplate, now: Long) =
+    private fun newPage(notebookId: Long, position: Double, template: PageTemplate, now: Long) =
         PageEntity(
             notebookId = notebookId,
             position = position,
@@ -240,9 +285,13 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 )
             }
             db.withTransaction {
+                // Los uid se leen antes de borrar: las lápidas los necesitan.
+                val removedUids = if (removedIds.isEmpty()) emptyList() else db.elementDao().uidsOf(removedIds)
                 db.elementDao().applyChange(removedIds, elements, strokes, images, tapes, texts)
                 db.pageDao().touch(pageId, now)
                 db.notebookDao().touch(notebookId, now)
+                recordDeletes(SyncKind.ELEMENT, removedUids, now)
+                recordUpserts(SyncKind.ELEMENT, elements.map { it.uid }, now)
             }
         }
     }
@@ -269,7 +318,19 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     fun observeTags(notebookId: Long): Flow<List<TagEntity>> = db.tagDao().observeForNotebook(notebookId)
 
-    suspend fun addTag(tag: TagEntity): Long = run { db.tagDao().insert(tag) }
+    suspend fun addTag(tag: TagEntity): Long = run {
+        db.withTransaction {
+            val id = db.tagDao().insert(tag)
+            recordUpserts(SyncKind.TAG, listOf(tag.uid), System.currentTimeMillis())
+            id
+        }
+    }
 
-    fun deleteTag(id: Long) = enqueue { db.tagDao().delete(id) }
+    fun deleteTag(id: Long) = enqueue {
+        db.withTransaction {
+            val uid = db.tagDao().uidOf(id) ?: return@withTransaction
+            db.tagDao().delete(id)
+            recordDeletes(SyncKind.TAG, listOf(uid), System.currentTimeMillis())
+        }
+    }
 }

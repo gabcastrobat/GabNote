@@ -3,6 +3,7 @@ package com.gabi.gabnote.data.dao
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.gabi.gabnote.data.entity.ElementEntity
@@ -14,6 +15,9 @@ import com.gabi.gabnote.data.entity.TextDataEntity
 import com.gabi.gabnote.data.entity.NotebookEntity
 import com.gabi.gabnote.data.entity.PageEntity
 import com.gabi.gabnote.data.entity.StrokeDataEntity
+import com.gabi.gabnote.data.entity.SyncKind
+import com.gabi.gabnote.data.entity.SyncOutboxEntity
+import com.gabi.gabnote.data.entity.TombstoneEntity
 import kotlinx.coroutines.flow.Flow
 
 /** Un cuaderno para la lista de inicio, con su cantidad de hojas. */
@@ -42,6 +46,13 @@ interface NotebookDao {
 
     @Query("SELECT pdfFile FROM notebook WHERE pdfFile IS NOT NULL")
     suspend fun allPdfFiles(): List<String>
+
+    /** Cuántos cuadernos usan esa copia del PDF (con nombre por hash, dos cuadernos pueden compartirla). */
+    @Query("SELECT COUNT(*) FROM notebook WHERE pdfFile = :file")
+    suspend fun countUsingPdf(file: String): Int
+
+    @Query("SELECT uid FROM notebook WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
 
     @Query("SELECT COALESCE(MIN(sortOrder), 0) FROM notebook")
     suspend fun minSortOrder(): Int
@@ -107,8 +118,16 @@ interface NotebookDao {
 
 @Dao
 interface PageDao {
-    @Query("SELECT * FROM page WHERE notebookId = :notebookId ORDER BY position")
+    /** En orden; si dos hojas tienen la misma posición (llegadas de dos dispositivos), decide el uid. */
+    @Query("SELECT * FROM page WHERE notebookId = :notebookId ORDER BY position, uid")
     suspend fun pagesOf(notebookId: Long): List<PageEntity>
+
+    /** Posición de la última hoja, o null si el cuaderno no tiene hojas. */
+    @Query("SELECT MAX(position) FROM page WHERE notebookId = :notebookId")
+    suspend fun maxPosition(notebookId: Long): Double?
+
+    @Query("SELECT uid FROM page WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
 
     @Insert
     suspend fun insert(page: PageEntity): Long
@@ -196,6 +215,9 @@ interface ElementDao {
     @Query("SELECT COALESCE(MAX(id), 0) FROM element")
     suspend fun maxId(): Long
 
+    @Query("SELECT uid FROM element WHERE id IN (:ids)")
+    suspend fun uidsOf(ids: List<Long>): List<String>
+
     @Insert
     suspend fun insertElements(elements: List<ElementEntity>)
 
@@ -258,6 +280,38 @@ interface TagDao {
     @Query("DELETE FROM tag WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("SELECT uid FROM tag WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
+
+    @Query("SELECT * FROM tag WHERE id = :id")
+    suspend fun get(id: Long): TagEntity?
+
     @Query("SELECT thumbFile FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun allThumbFiles(): List<String>
+}
+
+/**
+ * Outbox y lápidas (Etapa 15). Se llama siempre dentro de la misma transacción que el cambio
+ * local, para que nunca quede un cambio sin su registro (ni un registro sin su cambio).
+ */
+@Dao
+interface SyncDao {
+    /** Un cambio nuevo de la misma fila reemplaza al pendiente (y queda al final de la cola). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOutbox(rows: List<SyncOutboxEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstones(rows: List<TombstoneEntity>)
+
+    @Query("SELECT * FROM sync_outbox ORDER BY id LIMIT :limit")
+    suspend fun pendingOutbox(limit: Int): List<SyncOutboxEntity>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    suspend fun outboxCount(): Int
+
+    @Query("SELECT * FROM tombstone WHERE uid = :uid")
+    suspend fun tombstone(uid: String): TombstoneEntity?
+
+    @Query("SELECT * FROM sync_outbox WHERE kind = :kind AND uid = :uid")
+    suspend fun outboxFor(kind: SyncKind, uid: String): SyncOutboxEntity?
 }

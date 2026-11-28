@@ -11,6 +11,7 @@ ink = "1.1.0-alpha12"
 motionPrediction = "1.0.1"
 room = "2.8.5"
 mlkitInk = "19.0.0"
+kotlinxSerialization = "1.8.1"
 junit = "4.13.2"
 androidxTestRunner = "1.7.0"
 androidxTestJunit = "1.3.0"
@@ -36,6 +37,8 @@ ink-storage = { module = "androidx.ink:ink-storage", version.ref = "ink" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
+kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "kotlinxSerialization" }
 
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "motionPrediction" }

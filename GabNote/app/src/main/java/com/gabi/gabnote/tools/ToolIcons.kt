@@ -55,6 +55,8 @@ enum class ToolIcon(val emoji: String, val label: String) {
 
     // Menú de lo seleccionado
     COPY("📋", "Copiar"),
+    DUPLICATE("👥", "Duplicar"),
+    PASTE("📥", "Pegar"),
     DELETE("🗑️", "Borrar"),
     CROP("✂️", "Recortar"),
 

@@ -198,6 +198,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        clipboard.removeListener(clipListener)
         commitPendingDelete()
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
         pdf?.close()
@@ -716,6 +717,41 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectText() {
         tool = Tool.Text
+    }
+
+    // ---- Copiar y pegar (Etapa 23) ------------------------------------------------------------
+
+    private val clipboard = (app as com.gabi.gabnote.GabNoteApp).clipboard
+
+    /** Hay algo para pegar (de GabNote o de otra app): muestra el botón Pegar. */
+    var canPaste by mutableStateOf(false)
+        private set
+
+    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener { refreshPaste() }
+
+    fun refreshPaste() {
+        canPaste = clipboard.canPaste()
+    }
+
+    init {
+        clipboard.addListener(clipListener)
+        refreshPaste()
+    }
+
+    /** "Copiar" del lazo: la selección queda en el portapapeles de GabNote. */
+    fun copyToClipboard(items: List<com.gabi.gabnote.canvas.PageItem>) {
+        if (items.isEmpty()) return
+        clipboard.copy(items)
+        refreshPaste()
+        message = if (items.size == 1) "📋 Copiado. Toca 📥 Pegar en cualquier hoja." else "📋 ${items.size} elementos copiados. Toca 📥 Pegar en cualquier hoja."
+    }
+
+    /** Qué pegar ahora (lo más reciente entre GabNote y otras apps). Deja el lazo activo. */
+    fun pasteSource(): com.gabi.gabnote.canvas.PageClipboard.Source? {
+        val source = clipboard.source(getApplication())
+        if (source == null) message = "No hay nada para pegar"
+        else if (source !is com.gabi.gabnote.canvas.PageClipboard.Source.Image) tool = Tool.Lasso(lastLassoMode)
+        return source
     }
 
     /** Hay un cuadro de texto abierto con el teclado (atrás lo cierra). */

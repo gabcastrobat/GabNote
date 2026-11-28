@@ -26,6 +26,9 @@ class GabNoteApp : Application() {
     /** Sincronización con la nube (Etapa 16). Sin sesión no hace nada. */
     val sync: SyncManager by lazy { SyncManager(this, database) }
 
+    /** Portapapeles de GabNote: copiar con el lazo y pegar en otra hoja o cuaderno (Etapa 23). */
+    val clipboard: com.gabi.gabnote.canvas.PageClipboard by lazy { com.gabi.gabnote.canvas.PageClipboard(this) }
+
     /** Miniaturas del panel de hojas (Etapa 20a). */
     val thumbnails: PageThumbnails by lazy { PageThumbnails(this, repository) }
 

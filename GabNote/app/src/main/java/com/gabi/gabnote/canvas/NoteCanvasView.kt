@@ -192,6 +192,42 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         setSelection(listOf(item))
     }
 
+    /** "Copiar" del lazo (Etapa 23): la selección va al portapapeles de GabNote. */
+    var onCopy: ((items: List<PageItem>) -> Unit)? = null
+
+    /**
+     * Pega [items] (del portapapeles de GabNote) centrados en lo que se ve, como un solo paso de
+     * deshacer, y los deja seleccionados para moverlos.
+     */
+    fun pasteItems(items: List<PageItem>) {
+        val doc = document ?: return
+        val box = Selection.bounds(items) ?: return
+        finishTextEdit()
+        val center = visibleCenter()
+        val copies = Selection.duplicate(items, center[0] - box.centerX(), center[1] - box.centerY(), doc::newId, doc.nextZ())
+        changingSelection = true
+        doc.commit(Change(removed = emptyList(), added = copies))
+        changingSelection = false
+        setSelection(copies)
+    }
+
+    /** Pega texto de otra app como cuadro de texto (Etapa 22), centrado en lo que se ve. */
+    fun pasteText(text: String) {
+        val doc = document ?: return
+        finishTextEdit()
+        val style = textStyle
+        val w = PageSize.WIDTH * 0.45f
+        val h = TextRender.boxHeight(context, text, style.font, style.bold, style.pageSize, w)
+        val center = visibleCenter()
+        insertItem(
+            TextItem(
+                id = doc.newId(), z = doc.nextZ(), text = text, font = style.font, color = inkColor,
+                cx = center[0], cy = center[1], size = style.pageSize, rotation = 0f, w = w, h = h,
+                boxWidth = w, bold = style.bold,
+            )
+        )
+    }
+
     /** "Embellecer": se pide reconocer estos trazos (los seleccionados). */
     var onBeautify: ((strokes: List<InkItem>, area: RectF) -> Unit)? = null
 
@@ -1257,7 +1293,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         overlay.showTooltip(null)
         if (perform && !menuLongPressed) {
             when (menu) {
-                SelectionOverlayView.Target.COPY -> copySelection()
+                SelectionOverlayView.Target.COPY -> onCopy?.invoke(selected.toList())
+                SelectionOverlayView.Target.DUPLICATE -> duplicateSelection()
                 SelectionOverlayView.Target.DELETE -> deleteSelection()
                 SelectionOverlayView.Target.CROP -> beginCrop()
                 SelectionOverlayView.Target.BEAUTIFY -> beautifySelection()
@@ -1303,7 +1340,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         refreshSelection(null, menu = true)
     }
 
-    private fun copySelection() {
+    /** Duplicar (lo que antes era "Copiar"): copias en la misma hoja, un poco corridas. */
+    private fun duplicateSelection() {
         val doc = document ?: return
         val copies = Selection.duplicate(selected, 40f, 40f, doc::newId, doc.nextZ())
         changingSelection = true

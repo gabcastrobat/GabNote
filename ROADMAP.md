@@ -19,7 +19,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 ## Pendientes
 
 - [x] **21 Backup** — Exportar e importar una copia completa de los cuadernos a un archivo local.
-- [ ] **22 Cuadro de texto** — Escribir texto con teclado en un cuadro que se mueve y cambia de tamaño en la hoja.
+- [x] **22 Cuadro de texto** — Escribir texto con teclado en un cuadro que se mueve y cambia de tamaño en la hoja.
 - [ ] **23 Copiar y pegar entre hojas** — Copiar elementos seleccionados y pegarlos en otra hoja u otro cuaderno.
 - [ ] **24 Carpetas en la biblioteca** — Agrupar cuadernos en carpetas dentro de la biblioteca.
 - [ ] **25a Búsqueda por título** — Buscar cuadernos y hojas por su nombre.

@@ -119,6 +119,23 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
         }
     }
 
+    // Pegar (Etapa 23): lo de GabNote, o texto/imagen de otra app, centrado en lo que se ve.
+    val paste: () -> Unit = paste@{
+        val canvas = canvasRef ?: return@paste
+        when (val source = vm.pasteSource()) {
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Items -> canvas.pasteItems(source.items)
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Text -> canvas.pasteText(source.text)
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Image ->
+                vm.insertImage(source.uri, sticker = false, center = canvas.visibleCenter()) { canvas.insertItem(it) }
+            null -> Unit
+        }
+    }
+    // El portapapeles de Android pudo cambiar mientras GabNote estaba en segundo plano.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        vm.refreshPaste()
+        onPauseOrDispose { }
+    }
+
     // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
     androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
 
@@ -136,6 +153,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                         if (style != null) vm.onTextEditStarted(style)
                         vm.textEditing = style != null
                     }
+                    // Etapa 23: Copiar del lazo → portapapeles de GabNote.
+                    onCopy = vm::copyToClipboard
                     canvasRef = this
                 }
             },
@@ -178,6 +197,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     }
                 },
                 onExportPdf = { vm.askExport = true },
+                onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
                     if (vm.stickers.isEmpty()) vm.loadStickers()
@@ -205,6 +225,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     }
                 },
                 onExportPdf = { vm.askExport = true },
+                onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
                     if (vm.stickers.isEmpty()) vm.loadStickers()

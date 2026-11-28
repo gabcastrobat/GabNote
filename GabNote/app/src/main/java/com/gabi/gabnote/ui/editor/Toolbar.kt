@@ -84,6 +84,7 @@ fun Toolbar(
     onOpenStickers: () -> Unit,
     onBeautify: () -> Unit,
     onExportPdf: () -> Unit,
+    onPaste: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tool = vm.tool
@@ -115,6 +116,8 @@ fun Toolbar(
 
             // ---- Selección ----
             EmojiButton(ToolIcon.LASSO, active = tool is Tool.Lasso, onClick = vm::selectLasso)
+            // Etapa 23: solo cuando hay algo copiado (en GabNote o en otra app).
+            if (vm.canPaste) EmojiButton(ToolIcon.PASTE, onClick = onPaste)
             EmojiButton(ToolIcon.BEAUTIFY, onClick = onBeautify)
 
             Separator()
@@ -171,6 +174,7 @@ fun CompactToolbar(
     onOpenStickers: () -> Unit,
     onBeautify: () -> Unit,
     onExportPdf: () -> Unit,
+    onPaste: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tool = vm.tool
@@ -230,6 +234,7 @@ fun CompactToolbar(
                 }
                 CompactSheet.MORE -> {
                     EmojiButton(ToolIcon.LASSO, active = tool is Tool.Lasso, onClick = { vm.selectLasso(); close() })
+                    if (vm.canPaste) EmojiButton(ToolIcon.PASTE, onClick = { close(); onPaste() })
                     EmojiButton(ToolIcon.BEAUTIFY, onClick = { close(); onBeautify() })
                     EmojiButton(ToolIcon.SHAPES, active = tool is Tool.Shape, onClick = { vm.selectShapes(); close() })
                     PhotoMenu(onGallery = { close(); onPhotoFromGallery() }, onCamera = { close(); onPhotoFromCamera() })

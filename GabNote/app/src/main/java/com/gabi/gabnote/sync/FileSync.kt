@@ -48,7 +48,9 @@ class FileSync(
             if (rows.isEmpty()) return uploaded
             for (row in rows) {
                 val file = localFile(row.kind, row.name)
-                if (file.exists()) {
+                if (dao.fileReferences(row.name) == 0) {
+                    // Nadie lo usa ya (p. ej. su cuaderno se borró en otro dispositivo): no se sube.
+                } else if (file.exists()) {
                     try {
                         if (remote.uploadFile(row.kind, row.name, file)) uploaded++
                     } catch (e: RemoteException.Server) {

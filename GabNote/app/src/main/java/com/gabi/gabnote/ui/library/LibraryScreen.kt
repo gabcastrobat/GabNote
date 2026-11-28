@@ -54,6 +54,7 @@ import com.gabi.gabnote.data.dao.NotebookSummary
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.ui.account.AccountButton
 import com.gabi.gabnote.ui.account.InitialUploadCard
+import com.gabi.gabnote.ui.account.SyncStatusChip
 import java.text.DateFormat
 import java.util.Date
 
@@ -89,6 +90,8 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
                 modifier = Modifier.weight(1f).padding(start = 32.dp, top = 28.dp, bottom = 8.dp),
             )
             // Etapa 16: cuenta para sincronizar.
+            // Etapa 18: estado de la sincronización.
+            Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
             Box(Modifier.padding(top = 20.dp, end = 24.dp)) { AccountButton(onClick = onAccount) }
         }
         InitialUploadCard()

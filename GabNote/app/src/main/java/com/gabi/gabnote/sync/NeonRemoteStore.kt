@@ -55,8 +55,30 @@ class NeonRemoteStore(
         return json.decodeFromString(PushResult.serializer(), response.bodyAsText())
     }
 
-    override suspend fun pullSince(cursor: Long, limit: Int): PullPage =
-        throw UnsupportedOperationException("La bajada llega en la Etapa 18")
+    override suspend fun pullSince(cursor: SyncCursor, limit: Int): PullPage {
+        val body = buildJsonObject {
+            put("cursor_xid", cursor.xid)
+            put("cursor_seq", cursor.seq)
+            put("lim", limit)
+        }.toString()
+        val response = authorized { token ->
+            http.post("$dataApiUrl/rpc/sync_pull") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+        val page = json.decodeFromString(PullResponse.serializer(), response.bodyAsText())
+        return PullPage(page.items, SyncCursor(page.cursorXid, page.cursorSeq), page.hasMore)
+    }
+
+    @Serializable
+    private class PullResponse(
+        val items: List<RemoteItem> = emptyList(),
+        @kotlinx.serialization.SerialName("cursor_xid") val cursorXid: String = "0",
+        @kotlinx.serialization.SerialName("cursor_seq") val cursorSeq: Long = 0,
+        @kotlinx.serialization.SerialName("has_more") val hasMore: Boolean = false,
+    )
 
     override suspend fun uploadFile(kind: FileKind, name: String, file: File): Boolean {
         val signed = sign("put", kind, name)

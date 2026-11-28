@@ -61,6 +61,11 @@ class AccountViewModel(app: Application) : AndroidViewModel(app) {
     val paused = sync.engine.paused
     val bootstrapTotal = sync.engine.bootstrapTotal
     val pending: StateFlow<Int> = sync.engine.outboxCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val status = sync.status
+    val lastSync = sync.lastSync
+
+    /** "Sincronizar ahora" del indicador. */
+    fun syncNow() = sync.requestSync()
 
     var busy by mutableStateOf(false)
         private set
@@ -184,6 +189,45 @@ fun AccountButton(onClick: () -> Unit, vm: AccountViewModel = viewModel()) {
     val session by vm.session.collectAsState()
     TextButton(onClick = onClick) {
         Text(if (session == null) "☁️ Iniciar sesión" else "☁️ Cuenta", color = Accent, fontSize = 15.sp)
+    }
+}
+
+/**
+ * Indicador discreto de la biblioteca (Etapa 18): sincronizado, pendiente (con cantidad), sin
+ * conexión o error. Al tocarlo explica qué pasa. Sin sesión no se muestra.
+ */
+@Composable
+fun SyncStatusChip(vm: AccountViewModel = viewModel()) {
+    if (!SyncConfig.enabled) return
+    val status by vm.status.collectAsState()
+    var open by rememberSaveable { mutableStateOf(false) }
+    val (label, color) = when (val s = status) {
+        com.gabi.gabnote.sync.SyncStatus.LocalOnly -> return
+        com.gabi.gabnote.sync.SyncStatus.Synced -> "✓ Sincronizado" to Color(0xFF2E7D32)
+        is com.gabi.gabnote.sync.SyncStatus.Pending -> "⟳ Pendiente: ${s.count}" to Muted
+        is com.gabi.gabnote.sync.SyncStatus.Offline -> "Sin conexión" to Muted
+        is com.gabi.gabnote.sync.SyncStatus.Error -> "⚠ Error" to Color(0xFFC62828)
+    }
+    TextButton(onClick = { open = true }) { Text(label, color = color, fontSize = 14.sp) }
+    if (open) {
+        val lastSync by vm.lastSync.collectAsState()
+        val when_ = if (lastSync == 0L) "todavía no en esta sesión de la app"
+        else java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(lastSync))
+        val detail = when (val s = status) {
+            com.gabi.gabnote.sync.SyncStatus.LocalOnly -> ""
+            com.gabi.gabnote.sync.SyncStatus.Synced -> "Todo lo de este dispositivo está en la nube y ya llegó lo de tus otros dispositivos."
+            is com.gabi.gabnote.sync.SyncStatus.Pending -> "Hay ${s.count} cambios o archivos esperando subir. Se suben solos en unos segundos (los PDF, solo con WiFi)."
+            is com.gabi.gabnote.sync.SyncStatus.Offline -> "No hay internet. Todo sigue funcionando y se guarda aquí" +
+                (if (s.pending > 0) "; hay ${s.pending} cambios esperando" else "") + ". Al volver la conexión se sincroniza solo."
+            is com.gabi.gabnote.sync.SyncStatus.Error -> s.message + (if (s.pending > 0) " Hay ${s.pending} cambios esperando; no se pierden." else "")
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("☁️ Sincronización") },
+            text = { Text("$detail\n\nÚltima sincronización: $when_.") },
+            confirmButton = { TextButton(onClick = { vm.syncNow(); open = false }) { Text("Sincronizar ahora") } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cerrar") } },
+        )
     }
 }
 

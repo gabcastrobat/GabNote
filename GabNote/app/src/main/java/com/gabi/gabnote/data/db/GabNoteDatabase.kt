@@ -12,6 +12,9 @@ import com.gabi.gabnote.data.dao.PageDao
 import com.gabi.gabnote.data.dao.SyncDao
 import com.gabi.gabnote.data.entity.SyncOutboxEntity
 import com.gabi.gabnote.data.entity.FileOutboxEntity
+import com.gabi.gabnote.data.entity.SyncInboxEntity
+import com.gabi.gabnote.data.entity.SyncStateEntity
+import com.gabi.gabnote.data.dao.SyncApplyDao
 import com.gabi.gabnote.data.entity.TombstoneEntity
 import com.gabi.gabnote.data.entity.ElementEntity
 import com.gabi.gabnote.data.entity.ImageDataEntity
@@ -35,19 +38,23 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         SyncOutboxEntity::class,
         TombstoneEntity::class,
         FileOutboxEntity::class,
+        SyncInboxEntity::class,
+        SyncStateEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
     // v2 (Etapa 6) solo agrega tablas: Room migra solo, sin tocar lo ya guardado.
     // v3 (Etapa 7) agrega la tabla de textos.
     // v4 (Etapa 14) agrega las columnas del PDF (null en lo ya guardado).
     // v5 (Etapa 15) es manual: MIGRATION_4_5 (uid, position REAL, outbox y lápidas).
     // v6 (Etapa 17) solo agrega la tabla file_outbox.
+    // v7 (Etapa 18) solo agrega sync_inbox y sync_state.
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -56,6 +63,7 @@ abstract class GabNoteDatabase : RoomDatabase() {
     abstract fun elementDao(): ElementDao
     abstract fun tagDao(): TagDao
     abstract fun syncDao(): SyncDao
+    abstract fun syncApplyDao(): SyncApplyDao
 
     companion object {
         fun create(context: Context): GabNoteDatabase =

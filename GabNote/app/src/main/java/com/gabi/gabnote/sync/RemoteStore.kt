@@ -13,8 +13,8 @@ interface RemoteStore {
     /** Sube un lote (todo o nada). Repetir el mismo lote no duplica nada. */
     suspend fun push(batch: PushBatch): PushResult
 
-    /** Cambios con número de secuencia mayor que [cursor] (Etapa 18). */
-    suspend fun pullSince(cursor: Long, limit: Int): PullPage
+    /** Cambios posteriores a [cursor], en el orden del servidor (Etapa 18). */
+    suspend fun pullSince(cursor: SyncCursor, limit: Int): PullPage
 
     /** Sube [file] como [name]. Devuelve false si ya estaba en la nube (no se volvió a subir). */
     suspend fun uploadFile(kind: FileKind, name: String, file: File): Boolean
@@ -123,14 +123,23 @@ data class DeleteDto(
     @SerialName("deleted_at") val deletedAt: Long,
 )
 
-/** Una página de cambios bajados (Etapa 18). */
-data class PullPage(
-    val notebooks: List<NotebookDto> = emptyList(),
-    val pages: List<PageDto> = emptyList(),
-    val elements: List<ElementDto> = emptyList(),
-    val tags: List<TagDto> = emptyList(),
-    val deletes: List<DeleteDto> = emptyList(),
-    /** Cursor para la siguiente llamada. */
-    val cursor: Long,
-    val hasMore: Boolean,
-)
+/**
+ * Hasta dónde se bajó (Etapa 18): id de la transacción del servidor y número de secuencia de la
+ * última fila recibida. Los dos los asigna el servidor; nunca se usa el reloj del dispositivo.
+ */
+data class SyncCursor(val xid: String = "0", val seq: Long = 0) {
+    fun encode() = "$xid:$seq"
+
+    companion object {
+        val START = SyncCursor()
+        fun decode(text: String?): SyncCursor =
+            text?.split(':')?.takeIf { it.size == 2 }?.let { SyncCursor(it[0], it[1].toLong()) } ?: START
+    }
+}
+
+/** Un cambio bajado: [kind] NOTEBOOK, PAGE, ELEMENT, TAG o DELETE, y la fila en JSON. */
+@Serializable
+data class RemoteItem(@SerialName("k") val kind: String, @SerialName("b") val body: JsonObject)
+
+/** Una página de cambios bajados, en orden. */
+data class PullPage(val items: List<RemoteItem>, val cursor: SyncCursor, val hasMore: Boolean)

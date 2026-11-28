@@ -55,6 +55,14 @@ import com.gabi.gabnote.tools.PageTemplate
 fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     BackHandler(onBack = onBack)
+    // Etapa 18: el cuaderno se borró en otro dispositivo (borrar gana): de vuelta a la biblioteca.
+    val ctx = LocalContext.current
+    LaunchedEffect(vm.deletedRemotely) {
+        if (vm.deletedRemotely) {
+            android.widget.Toast.makeText(ctx, "Este cuaderno se borró en otro dispositivo.", android.widget.Toast.LENGTH_LONG).show()
+            onBack()
+        }
+    }
 
     val context = LocalContext.current
     // El lienzo, para insertar fotos y hacer parpadear zonas desde Compose.

@@ -1,6 +1,7 @@
 package com.gabi.gabnote.sync
 
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.serialization.json.jsonObject
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
@@ -95,19 +96,29 @@ class FakeRemoteStore : RemoteStore {
         return PushResult(written, skipped)
     }
 
-    override suspend fun pullSince(cursor: Long, limit: Int): PullPage {
+    /** Falla a voluntad en la bajada: se corta la red antes de responder. */
+    var failPull = 0
+
+    override suspend fun pullSince(cursor: SyncCursor, limit: Int): PullPage = lock.withLock {
+        if (failPull > 0) {
+            failPull--
+            throw RemoteException.Network(IOException("red cortada en la bajada (simulada)"))
+        }
+        val json = kotlinx.serialization.json.Json
         val all = (notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
-            .filter { it.seq > cursor }.sortedBy { it.seq }
+            .filter { it.seq > cursor.seq }.sortedBy { it.seq }
         val page = all.take(limit)
-        return PullPage(
-            notebooks = page.mapNotNull { it.value as? NotebookDto },
-            pages = page.mapNotNull { it.value as? PageDto },
-            elements = page.mapNotNull { it.value as? ElementDto },
-            tags = page.mapNotNull { it.value as? TagDto },
-            deletes = page.mapNotNull { it.value as? DeleteDto },
-            cursor = page.lastOrNull()?.seq ?: cursor,
-            hasMore = all.size > limit,
-        )
+        val items = page.map { row ->
+            when (val v = row.value) {
+                is NotebookDto -> RemoteItem("NOTEBOOK", json.encodeToJsonElement(NotebookDto.serializer(), v).jsonObject)
+                is PageDto -> RemoteItem("PAGE", json.encodeToJsonElement(PageDto.serializer(), v).jsonObject)
+                is ElementDto -> RemoteItem("ELEMENT", json.encodeToJsonElement(ElementDto.serializer(), v).jsonObject)
+                is TagDto -> RemoteItem("TAG", json.encodeToJsonElement(TagDto.serializer(), v).jsonObject)
+                is DeleteDto -> RemoteItem("DELETE", json.encodeToJsonElement(DeleteDto.serializer(), v).jsonObject)
+                else -> error("tipo $v")
+            }
+        }
+        PullPage(items, SyncCursor("0", page.lastOrNull()?.seq ?: cursor.seq), all.size > limit)
     }
 
     override suspend fun uploadFile(kind: FileKind, name: String, file: File): Boolean {

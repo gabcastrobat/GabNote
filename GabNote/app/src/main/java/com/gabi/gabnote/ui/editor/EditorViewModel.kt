@@ -70,6 +70,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var document by mutableStateOf<PageDocument?>(null)
         private set
 
+    /** El cuaderno abierto se borró en otro dispositivo (Etapa 18): la pantalla vuelve a la biblioteca. */
+    var deletedRemotely by mutableStateOf(false)
+        private set
+
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
@@ -102,6 +106,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         com.gabi.gabnote.sync.FileFetcher.addListener(pdfArrival)
+        viewModelScope.launch {
+            (getApplication<Application>() as GabNoteApp).sync.remoteChanges.collect { onRemoteChanges(it) }
+        }
     }
 
     /** Copia del PDF del cuaderno (en filesDir/pdf), o null. */
@@ -117,6 +124,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun open(id: Long) {
         if (notebookId == id) return
         notebookId = id
+        deletedRemotely = false
         pages = emptyList()
         pageIndex = 0
         document = null
@@ -216,6 +224,40 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
+    // ---- Cambios de otro dispositivo (Etapa 18) ------------------------------------------------
+
+    /**
+     * Pone al día lo que está abierto sin perder el zoom, el trazo en curso ni el deshacer: en las
+     * hojas cargadas solo entra lo nuevo y sale lo borrado; la lista de hojas se recarga si cambió.
+     */
+    private fun onRemoteChanges(c: com.gabi.gabnote.sync.RemoteChanges) {
+        val id = notebookId ?: return
+        if (id in c.deletedNotebooks) {
+            deletedRemotely = true
+            return
+        }
+        for ((pageId, doc) in loaded.entries.toList()) {
+            val removed = c.removed[pageId].orEmpty()
+            val added = c.added[pageId].orEmpty()
+            if (removed.isEmpty() && added.isEmpty()) continue
+            viewModelScope.launch {
+                val items = if (added.isEmpty()) emptyList() else loadItems(pageId).filter { it.id in added }
+                doc.applyRemote(removed, items)
+            }
+        }
+        if (id in c.notebooks) viewModelScope.launch { reloadPages(id) }
+    }
+
+    private suspend fun reloadPages(id: Long) {
+        val currentId = currentPage?.id
+        val fresh = repository.pagesOf(id)
+        if (notebookId != id) return
+        repository.notebook(id)?.let { notebookTitle = it.title }
+        pages = fresh
+        val index = fresh.indexOfFirst { it.id == currentId }
+        if (index >= 0) pageIndex = index
+    }
+
     private suspend fun loadItems(pageId: Long): List<PageItem> {
         run {
             val page = pageId

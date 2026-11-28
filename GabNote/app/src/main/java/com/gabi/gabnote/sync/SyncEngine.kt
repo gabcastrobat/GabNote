@@ -34,6 +34,11 @@ class SyncPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getString("filesBootstrappedUser", null)
         set(v) = prefs.edit().putString("filesBootstrappedUser", v).apply()
 
+    /** Última limpieza de archivos sin usar (ms). */
+    var lastCleanUp: Long
+        get() = prefs.getLong("lastCleanUp", 0)
+        set(v) = prefs.edit().putLong("lastCleanUp", v).apply()
+
     /** La persona pausó la subida. */
     var paused: Boolean
         get() = prefs.getBoolean("paused", false)

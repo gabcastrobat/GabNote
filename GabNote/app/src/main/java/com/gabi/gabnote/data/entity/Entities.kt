@@ -263,7 +263,26 @@ data class FileOutboxEntity(
     val createdAt: Long,
 )
 
-/** Lápida: algo que se borró en este dispositivo. Borrar un cuaderno basta para todo su contenido. */
+/**
+ * Lo bajado de la nube que todavía no se aplicó (Etapa 18): por ejemplo, una hoja que llegó
+ * antes que su cuaderno. Se guarda en la misma transacción que el cursor, así nada se pierde.
+ * [kind]: NOTEBOOK, PAGE, ELEMENT, TAG o DELETE; [body]: la fila de la nube en JSON.
+ */
+@Entity(tableName = "sync_inbox")
+data class SyncInboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,
+    val body: String,
+)
+
+/** Valores de la sincronización que deben cambiar junto con los datos (el cursor de bajada). */
+@Entity(tableName = "sync_state")
+data class SyncStateEntity(
+    @PrimaryKey val key: String,
+    val value: String,
+)
+
+/** Lápida: algo que se borró (en este dispositivo o, desde la Etapa 18, en otro). Borrar un cuaderno basta para todo su contenido. */
 @Entity(tableName = "tombstone")
 data class TombstoneEntity(
     @PrimaryKey val uid: String,

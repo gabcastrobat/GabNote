@@ -266,6 +266,20 @@ class PageDocument(
         onChanged?.invoke()
     }
 
+    /**
+     * Cambios que llegaron de otro dispositivo (Etapa 18): se ven en la hoja sin entrar al
+     * historial de deshacer y sin volver a guardarse (ya están en la base).
+     */
+    fun applyRemote(removedIds: Set<Long>, added: List<PageItem>) {
+        val present = list.mapTo(HashSet()) { it.id }
+        val toAdd = added.filter { it.id !in present }
+        val toRemove = list.filter { it.id in removedIds }
+        if (toAdd.isEmpty() && toRemove.isEmpty()) return
+        apply(Change(toRemove, toAdd))
+        gesture?.let { g -> removedIds.forEach { g.created.remove(it); g.removedOriginals.remove(it) } }
+        onChanged?.invoke()
+    }
+
     // ---- Gestos del borrador: se ven en vivo y se confirman como un solo paso al soltar ------
 
     private class Gesture {

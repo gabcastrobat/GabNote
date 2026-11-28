@@ -240,6 +240,7 @@ class SyncApplier(
                 TextDataEntity(
                     id, d.str("text"), d.int("font"), d.int("colorArgb"), d.float("centerX"), d.float("centerY"),
                     d.float("size"), d.float("rotation"), d.float("width"), d.float("height"),
+                    boxWidth = d.float("boxWidth"), bold = (d["bold"] as? JsonPrimitive)?.content == "true",
                 )
             )
         }

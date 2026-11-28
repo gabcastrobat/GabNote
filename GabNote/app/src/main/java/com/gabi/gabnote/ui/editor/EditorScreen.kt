@@ -119,6 +119,9 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
         }
     }
 
+    // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
+    androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
+
     Box(modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -128,12 +131,18 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     onSwipe = { toNext -> if (toNext) vm.nextPage() else vm.previousPage() }
                     onTagZone = { zone, thumb -> vm.pendingTag = zone to thumb }
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
+                    // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
+                    onTextEditing = { style ->
+                        if (style != null) vm.onTextEditStarted(style)
+                        vm.textEditing = style != null
+                    }
                     canvasRef = this
                 }
             },
             update = { canvas ->
                 canvas.tool = vm.tool
                 canvas.inkColor = vm.inkColor
+                canvas.textStyle = vm.textStyle
                 canvas.shapePen = vm.shapePen
                 canvas.rulerVisible = vm.rulerVisible
                 canvas.magnifierZoom = vm.magnifierZoom

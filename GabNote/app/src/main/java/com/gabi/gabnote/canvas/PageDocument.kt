@@ -80,8 +80,12 @@ class ImageItem(
 }
 
 /**
- * Texto "embellecido": una línea con fuente manuscrita, centrada en ([cx], [cy]), girada
- * [rotation]°. [size] es el tamaño de letra en unidades de la hoja; [w] y [h] su caja medida.
+ * Texto, centrado en ([cx], [cy]) y girado [rotation]°. [size] es el tamaño de letra en unidades
+ * de la hoja; [w] y [h] su caja medida.
+ *
+ * - [boxWidth] = 0: texto "embellecido" de la escritura a mano (una línea).
+ * - [boxWidth] > 0: cuadro de texto escrito con teclado (Etapa 22): el texto se parte en líneas
+ *   dentro de ese ancho y el alto crece solo. Se dibuja con [TextRender].
  */
 class TextItem(
     override val id: Long,
@@ -95,11 +99,16 @@ class TextItem(
     val rotation: Float,
     val w: Float,
     val h: Float,
+    val boxWidth: Float = 0f,
+    val bold: Boolean = false,
 ) : PageItem {
+    val isBox: Boolean get() = boxWidth > 0f
+
     fun copy(
         id: Long = this.id, z: Int = this.z, cx: Float = this.cx, cy: Float = this.cy,
         size: Float = this.size, rotation: Float = this.rotation, w: Float = this.w, h: Float = this.h,
-    ) = TextItem(id, z, text, font, color, cx, cy, size, rotation, w, h)
+        boxWidth: Float = this.boxWidth,
+    ) = TextItem(id, z, text, font, color, cx, cy, size, rotation, w, h, boxWidth, bold)
 
     fun corners(): FloatArray {
         val m = Matrix().apply { setRotate(rotation); postTranslate(cx, cy) }
@@ -158,7 +167,10 @@ fun PageItem.transformed(t: Matrix): PageItem = when (this) {
         val scale = hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y])
         val angle = Math.toDegrees(kotlin.math.atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]).toDouble()).toFloat()
         val c = floatArrayOf(cx, cy).also { t.mapPoints(it) }
-        copy(cx = c[0], cy = c[1], size = size * scale, w = w * scale, h = h * scale, rotation = (rotation + angle) % 360f)
+        copy(
+            cx = c[0], cy = c[1], size = size * scale, w = w * scale, h = h * scale,
+            boxWidth = boxWidth * scale, rotation = (rotation + angle) % 360f,
+        )
     }
     is TapeItem -> {
         val v = FloatArray(9).also { t.getValues(it) }
@@ -256,6 +268,22 @@ class PageDocument(
         redoStack.addLast(change)
         persist(inverse)
         onChanged?.invoke()
+    }
+
+    /**
+     * Si lo último que se hizo fue agregar solo [id] (el punto que deja un toque con la pluma),
+     * lo quita como si no hubiera pasado (sin dejarlo para rehacer). Lo usa el doble toque sobre
+     * un cuadro de texto (Etapa 22).
+     */
+    fun dropLastAdded(id: Long): Boolean {
+        val last = undoStack.lastOrNull() ?: return false
+        if (last.removed.isNotEmpty() || last.added.singleOrNull()?.id != id) return false
+        undoStack.removeLast()
+        val inverse = last.inverse()
+        apply(inverse)
+        persist(inverse)
+        onChanged?.invoke()
+        return true
     }
 
     fun redo() {

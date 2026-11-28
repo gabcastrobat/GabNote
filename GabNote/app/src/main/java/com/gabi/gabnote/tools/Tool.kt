@@ -73,4 +73,23 @@ sealed interface Tool {
 
     /** Etiqueta: se arrastra un rectángulo sobre la zona y luego se le pone nombre. */
     data object Tag : Tool
+
+    /** Cuadro de texto (Etapa 22): se toca la hoja con el lápiz y se escribe con el teclado. */
+    data object Text : Tool
+}
+
+/**
+ * Estilo del cuadro de texto (Etapa 22). [font]: índice en TextFonts; [sizePt]: tamaño en puntos
+ * de una hoja A4 (la hoja mide [com.gabi.gabnote.canvas.PageSize.WIDTH] unidades = 595 pt).
+ */
+data class TextBoxStyle(val font: Int, val sizePt: Float, val bold: Boolean) {
+    /** Tamaño de letra en unidades de la hoja. */
+    val pageSize: Float get() = sizePt * com.gabi.gabnote.canvas.PageSize.WIDTH / A4_PT
+
+    companion object {
+        const val A4_PT = 595f
+        val SIZES_PT = listOf(8f, 10f, 12f, 14f, 16f, 18f, 20f, 24f, 28f, 32f, 40f, 48f, 60f, 72f)
+
+        fun ptOf(pageSize: Float) = pageSize * A4_PT / com.gabi.gabnote.canvas.PageSize.WIDTH
+    }
 }

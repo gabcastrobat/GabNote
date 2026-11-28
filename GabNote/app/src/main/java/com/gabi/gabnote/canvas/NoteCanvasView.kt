@@ -27,6 +27,7 @@ import com.gabi.gabnote.tools.PenWidth
 import com.gabi.gabnote.tools.Pens
 import com.gabi.gabnote.tools.ShapeKind
 import com.gabi.gabnote.tools.Textures
+import com.gabi.gabnote.tools.TextBoxStyle
 import com.gabi.gabnote.tools.Tool
 import kotlin.math.PI
 import kotlin.math.abs
@@ -58,19 +59,41 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private val ruler = Ruler()
     private val magnifier = Magnifier()
 
+    /** Cuadro de texto que se está escribiendo (Etapa 22). */
+    private lateinit var textEditor: TextBoxEditor
+
     /** Herramienta activa; la fija la barra. Salir del lazo suelta la selección. */
     var tool: Tool = Tool.Pen(PenType.BALLPOINT, PenType.BALLPOINT.defaultMm)
         set(value) {
             if (field == value) return
             field = value
             if (value !is Tool.Lasso) clearSelection()
+            if (value !is Tool.Text) finishTextEdit()
         }
 
     /** Pluma y grosor que usan las formas (la última pluma de escritura elegida). */
     var shapePen: Tool.Pen = Tool.Pen(PenType.BALLPOINT, PenType.BALLPOINT.defaultMm)
 
-    /** Color elegido (el resaltador lo usa en su versión pastel). */
+    /** Color elegido (el resaltador lo usa en su versión pastel; el cuadro de texto, tal cual). */
     var inkColor: Int = Pens.INK_COLOR
+        set(value) {
+            if (field == value) return
+            field = value
+            textEditor.setColor(value)
+        }
+
+    /** Estilo de los cuadros de texto nuevos y del que se edita (Etapa 22). */
+    var textStyle: TextBoxStyle = TextBoxStyle(com.gabi.gabnote.tools.TextFonts.SYSTEM, 16f, false)
+        set(value) {
+            if (field == value) return
+            field = value
+            textEditor.setStyle(value)
+        }
+
+    /** Avisa cuando empieza (con el estilo del cuadro) o termina (null) la edición de un cuadro. */
+    var onTextEditing: ((style: TextBoxStyle?) -> Unit)? = null
+
+    val isEditingText: Boolean get() = textEditor.active
 
     var rulerVisible: Boolean
         get() = ruler.visible
@@ -97,6 +120,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     var document: PageDocument? = null
         set(value) {
+            if (field === value) return
+            // Lo que se estaba escribiendo se guarda en su hoja antes de cambiar.
+            finishTextEdit()
             field?.onChanged = null
             field = value
             clearSelection()
@@ -211,6 +237,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         addView(committed, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(inProgress, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        textEditor = TextBoxEditor(this, viewport, 0xFF3F51B5.toInt())
         overlay.ruler = ruler
         committed.magnifier = magnifier
         inProgress.addFinishedStrokesListener(object : InProgressStrokesFinishedListener {
@@ -234,10 +261,34 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     }
 
     // Los eventos se interceptan aquí para que las capas hijas no los consuman por su cuenta.
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
+    // Excepción (Etapa 22): lo que cae sobre el cuadro de texto que se edita va a su EditText.
+    private var touchToEditor = false
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchToEditor = textEditor.active && !textEditor.hitsHandle(ev.x, ev.y) && textEditor.hitsText(ev.x, ev.y)
+        }
+        val toEditor = touchToEditor
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) touchToEditor = false
+        return !toEditor
+    }
 
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean = router.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        // El asa del cuadro de texto (dedo o lápiz) cambia su ancho.
+        if (textEditor.active && (textEditor.isDragging ||
+                (event.actionMasked == MotionEvent.ACTION_DOWN && textEditor.hitsHandle(event.x, event.y)))
+        ) {
+            textEditor.onHandleTouch(event, viewport.screenToPage)
+            return true
+        }
+        return router.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        finishTextEdit()
+        super.onDetachedFromWindow()
+    }
 
     override fun onHoverEvent(event: MotionEvent): Boolean =
         router.onHoverEvent(event) || super.onHoverEvent(event)
@@ -450,7 +501,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     // ---- Lápiz -------------------------------------------------------------------------------
 
-    private enum class StylusAction { NONE, INK, AUTOSHAPE, RULER_INK, ERASE, LASSO, MANIPULATE, SHAPE, LASER, TAPE, TAG, CROP, DONE }
+    private enum class StylusAction { NONE, INK, AUTOSHAPE, RULER_INK, ERASE, LASSO, MANIPULATE, SHAPE, LASER, TAPE, TAG, CROP, TEXT, DONE }
 
     private var stylusAction = StylusAction.NONE
 
@@ -467,6 +518,20 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                 val y = event.getY(index)
                 val inLens = chooseInputSpace(x, y)
                 val current = tool
+                stylusDownTime = event.eventTime
+                stylusDownX = x
+                stylusDownY = y
+                // Etapa 22: tocar fuera del cuadro que se edita lo termina (y ese toque no hace nada más).
+                if (textEditor.active) {
+                    finishTextEdit()
+                    stylusAction = StylusAction.DONE
+                    return
+                }
+                // Doble toque con el lápiz sobre un cuadro de texto: se vuelve a editar.
+                if (!inLens && !eraserEnd && stylusDoubleTapOnBox(x, y, event.eventTime)) {
+                    stylusAction = StylusAction.DONE
+                    return
+                }
                 stylusAction = when {
                     cropping != null && !inLens -> { startCropRect(x, y); StylusAction.CROP }
                     eraserEnd -> { clearSelection(); startErasing(EraserMode.STROKE, x, y); StylusAction.ERASE }
@@ -478,6 +543,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     current is Tool.Shape -> { startShape(x, y); StylusAction.SHAPE }
                     current is Tool.Tape -> { startTape(x, y); StylusAction.TAPE }
                     current is Tool.Tag -> { startCropRect(x, y); StylusAction.TAG }
+                    current is Tool.Text -> if (inLens) StylusAction.DONE else { startCropRect(x, y); StylusAction.TEXT }
                     current is Tool.Pen -> {
                         val p = toPage(x, y)
                         val edge = if (inLens) 0 else ruler.edgeNear(p[0], p[1])
@@ -502,6 +568,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     StylusAction.SHAPE -> updateShape(event.getX(i), event.getY(i))
                     StylusAction.TAPE -> updateTape(event.getX(i), event.getY(i))
                     StylusAction.TAG, StylusAction.CROP -> updateCropRect(event.getX(i), event.getY(i))
+                    StylusAction.TEXT -> if (hypot(event.getX(i) - stylusDownX, event.getY(i) - stylusDownY) > 12f * density) {
+                        updateCropRect(event.getX(i), event.getY(i))
+                    }
                     StylusAction.LASER -> {
                         for (h in 0 until event.historySize) overlay.laserTo(event.getHistoricalX(i, h), event.getHistoricalY(i, h))
                         overlay.laserTo(event.getX(i), event.getY(i))
@@ -533,9 +602,11 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     StylusAction.TAPE -> finishTape(event.getX(index), event.getY(index))
                     StylusAction.TAG -> finishTagRect(event.getX(index), event.getY(index))
                     StylusAction.CROP -> finishCropRect(event.getX(index), event.getY(index))
+                    StylusAction.TEXT -> finishTextTap(event.getX(index), event.getY(index))
                     StylusAction.LASER -> overlay.laserEnd()
                     StylusAction.NONE, StylusAction.DONE -> Unit
                 }
+                rememberStylusTap(event)
                 stylusAction = StylusAction.NONE
                 strokePointerId = -1
             }
@@ -559,7 +630,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             StylusAction.SHAPE, StylusAction.AUTOSHAPE -> overlay.setShapePreview(null, 0, 0f)
             StylusAction.LASER -> overlay.laserEnd()
             StylusAction.TAPE -> overlay.setTapePreview(null)
-            StylusAction.TAG, StylusAction.CROP -> overlay.setLasso(null)
+            StylusAction.TAG, StylusAction.CROP, StylusAction.TEXT -> overlay.setLasso(null)
             else -> Unit
         }
         stylusAction = StylusAction.NONE
@@ -738,11 +809,130 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         if (doc != null) {
             for ((id, stroke) in strokes) {
                 val pen = penOfStroke.remove(id) ?: PenType.BALLPOINT
-                doc.commit(Change(removed = emptyList(), added = listOf(InkItem(doc.newId(), doc.nextZ(), pen, stroke))))
+                val item = InkItem(doc.newId(), doc.nextZ(), pen, stroke)
+                if (isLateDot(item)) continue
+                doc.commit(Change(removed = emptyList(), added = listOf(item)))
+                // Un punto (un toque): si resulta ser el primero de un doble toque, se quita.
+                val b = item.bounds
+                lastDotId = if (b != null && maxOf(b.xMax - b.xMin, b.yMax - b.yMin) * viewport.scale < 24f * density) item.id else -1
             }
         }
         // En el mismo cuadro: la capa de trazos terminados ya los dibuja, así que no parpadean.
         inProgress.removeFinishedStrokes(strokes.keys)
+    }
+
+    // ---- Cuadro de texto (Etapa 22) -----------------------------------------------------------
+
+    private var stylusDownTime = 0L
+    private var stylusDownX = 0f
+    private var stylusDownY = 0f
+    private var lastStylusTapTime = 0L
+    private var lastStylusTapX = 0f
+    private var lastStylusTapY = 0f
+    private var lastDotId = -1L
+    private var discardDotNear: FloatArray? = null
+    private var discardDotUntil = 0L
+
+    /** ¿Es [item] el punto del primer toque de un doble toque, que llegó tarde? */
+    private fun isLateDot(item: InkItem): Boolean {
+        val p = discardDotNear ?: return false
+        if (android.os.SystemClock.uptimeMillis() > discardDotUntil) {
+            discardDotNear = null
+            return false
+        }
+        val b = item.bounds ?: return false
+        val small = maxOf(b.xMax - b.xMin, b.yMax - b.yMin) * viewport.scale < 24f * density
+        val near = hypot((b.xMin + b.xMax) / 2 - p[0], (b.yMin + b.yMax) / 2 - p[1]) * viewport.scale < 30f * density
+        if (small && near) discardDotNear = null
+        return small && near
+    }
+
+    /** Anota si el gesto que termina fue un toque (corto y casi sin moverse). */
+    private fun rememberStylusTap(event: MotionEvent) {
+        val i = event.actionIndex
+        val tap = event.eventTime - stylusDownTime < 300 &&
+            hypot(event.getX(i) - stylusDownX, event.getY(i) - stylusDownY) < 12f * density
+        if (tap) {
+            lastStylusTapTime = event.eventTime
+            lastStylusTapX = stylusDownX
+            lastStylusTapY = stylusDownY
+        } else {
+            lastStylusTapTime = 0L
+        }
+    }
+
+    /** Segundo toque de un doble toque sobre un cuadro: lo abre para editar. */
+    private fun stylusDoubleTapOnBox(x: Float, y: Float, time: Long): Boolean {
+        if (lastStylusTapTime == 0L || time - lastStylusTapTime > 400 ||
+            hypot(x - lastStylusTapX, y - lastStylusTapY) > 30f * density
+        ) return false
+        val doc = document ?: return false
+        val p = toPage(x, y)
+        if (doc.textAt(p[0], p[1])?.isBox != true) return false
+        lastStylusTapTime = 0L
+        // El primer toque con una pluma dejó un punto: se quita. Si ese punto todavía no llegó
+        // (androidx.ink lo entrega un instante después), se descarta al llegar.
+        if (lastDotId == -1L || !doc.dropLastAdded(lastDotId)) {
+            discardDotNear = toPage(lastStylusTapX, lastStylusTapY)
+            discardDotUntil = android.os.SystemClock.uptimeMillis() + 800
+        }
+        lastDotId = -1L
+        val box = doc.textAt(p[0], p[1])?.takeIf { it.isBox } ?: return true
+        startTextEdit(box)
+        return true
+    }
+
+    /** Herramienta Texto: un toque crea un cuadro (o abre el que está ahí); arrastrar fija su ancho. */
+    private fun finishTextTap(x: Float, y: Float) {
+        overlay.setLasso(null)
+        val doc = document ?: return
+        val dragged = hypot(x - stylusDownX, y - stylusDownY) > 12f * density
+        val start = toPage(stylusDownX, stylusDownY)
+        if (!dragged) {
+            val box = doc.textAt(start[0], start[1])?.takeIf { it.isBox }
+            if (box != null) {
+                startTextEdit(box)
+                return
+            }
+            startNewText(start[0], start[1] - textStyle.pageSize * 0.6f, null)
+        } else {
+            val end = toPage(x, y)
+            startNewText(minOf(start[0], end[0]), minOf(start[1], end[1]), abs(end[0] - start[0]))
+        }
+    }
+
+    /** Cuadro nuevo con su esquina de arriba a la izquierda en ([px], [py]) de la hoja. */
+    private fun startNewText(px: Float, py: Float, width: Float?) {
+        val doc = document ?: return
+        clearSelection()
+        val style = textStyle
+        val w = width?.coerceAtLeast(TextBoxEditor.MIN_WIDTH)
+            ?: minOf(PageSize.WIDTH * 0.45f, PageSize.WIDTH - 40f - px).coerceAtLeast(TextBoxEditor.MIN_WIDTH * 2)
+        textEditor.start(null, doc.newId(), doc.nextZ(), "", px, py, 0f, w, style, inkColor)
+        onTextEditing?.invoke(style)
+    }
+
+    /** Abre [item] (un cuadro que ya está en la hoja) para seguir escribiendo. */
+    private fun startTextEdit(item: TextItem) {
+        clearSelection()
+        val rad = Math.toRadians(item.rotation.toDouble())
+        val hx = -item.w / 2
+        val hy = -item.h / 2
+        val ax = item.cx + (hx * kotlin.math.cos(rad) - hy * kotlin.math.sin(rad)).toFloat()
+        val ay = item.cy + (hx * kotlin.math.sin(rad) + hy * kotlin.math.cos(rad)).toFloat()
+        val style = TextBoxStyle(item.font, TextBoxStyle.ptOf(item.size), item.bold)
+        committed.hiddenTextId = item.id
+        textEditor.start(item, item.id, item.z, item.text, ax, ay, item.rotation, item.boxWidth, style, item.color)
+        onTextEditing?.invoke(style)
+    }
+
+    /** Termina la edición: lo escrito pasa a la hoja como un solo paso de deshacer. */
+    fun finishTextEdit() {
+        if (!::textEditor.isInitialized || !textEditor.active) return
+        val change = textEditor.finish()
+        committed.hiddenTextId = -1
+        if (change != null) document?.commit(change)
+        onTextEditing?.invoke(null)
     }
 
     // ---- Tinta con la regla: cada punto se proyecta sobre el borde --------------------------
@@ -1284,6 +1474,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val y = if (ph <= height) (height - ph) / 2 else ty.coerceIn(height - ph, 0f)
         viewport.set(s, x, y)
         overlay.invalidate()
+        if (::textEditor.isInitialized) textEditor.reposition()
     }
 
     // Gesto en curso (desplazar o pellizcar): la capa de la hoja se mueve como imagen.

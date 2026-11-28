@@ -99,6 +99,8 @@ class PushBatchBuilder(private val dao: SyncDao) {
                                     put("centerX", it.centerX); put("centerY", it.centerY)
                                     put("size", it.size); put("rotation", it.rotation)
                                     put("width", it.width); put("height", it.height)
+                                    // Etapa 22: cuadro de texto (0 / false en los embellecidos).
+                                    put("boxWidth", it.boxWidth); put("bold", it.bold)
                                 }
                             }
                         }

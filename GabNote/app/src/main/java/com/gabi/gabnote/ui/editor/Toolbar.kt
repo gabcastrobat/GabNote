@@ -55,9 +55,11 @@ import com.gabi.gabnote.tools.LassoMode
 import com.gabi.gabnote.tools.PenType
 import com.gabi.gabnote.tools.PenWidth
 import com.gabi.gabnote.tools.ShapeKind
+import com.gabi.gabnote.tools.TextFonts
 import com.gabi.gabnote.tools.Tool
 import com.gabi.gabnote.tools.ToolIcon
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val Accent = Color(0xFF3F51B5)
 private val ActiveBg = Color(0xFFDDE3FA)
@@ -123,6 +125,7 @@ fun Toolbar(
             EmojiButton(ToolIcon.STICKERS, onClick = onOpenStickers)
             EmojiButton(ToolIcon.TAPE, active = tool is Tool.Tape, onClick = { vm.selectTape() })
             EmojiButton(ToolIcon.TAGS, active = tool is Tool.Tag, onClick = vm::selectTag)
+            EmojiButton(ToolIcon.TEXT, active = tool is Tool.Text, onClick = vm::selectText)
 
             Separator()
 
@@ -233,6 +236,7 @@ fun CompactToolbar(
                     EmojiButton(ToolIcon.STICKERS, onClick = { close(); onOpenStickers() })
                     EmojiButton(ToolIcon.TAPE, active = tool is Tool.Tape, onClick = { vm.selectTape(); close() })
                     EmojiButton(ToolIcon.TAGS, active = tool is Tool.Tag, onClick = { vm.selectTag(); close() })
+                    EmojiButton(ToolIcon.TEXT, active = tool is Tool.Text, onClick = { vm.selectText(); close() })
                     EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = { vm.toggleRuler(); close() })
                     EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = { vm.toggleMagnifier(); close() })
                     EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
@@ -273,8 +277,45 @@ private fun ToolOptions(vm: EditorViewModel, tool: Tool) {
             EmojiButton(ToolIcon.TAPE_VERTICAL, active = tool.vertical, onClick = { vm.setTapeVertical(true) })
         }
         Tool.Tag -> Unit
+        Tool.Text -> TextOptions(vm)
     }
 }
+
+/** Etapa 22: fuente, tamaño y negrita del cuadro de texto (el color es el 🎨 de siempre). */
+@Composable
+private fun TextOptions(vm: EditorViewModel) {
+    val style = vm.textStyle
+    var fontsOpen by remember { mutableStateOf(false) }
+    Box {
+        ToolButton("Fuente: ${TextFonts.label(style.font)}", active = fontsOpen, width = 132.dp, onClick = { fontsOpen = true }) {
+            Text(TextFonts.label(style.font), fontSize = 15.sp, color = Ink, fontFamily = familyOf(style.font), maxLines = 1)
+        }
+        DropdownMenu(expanded = fontsOpen, onDismissRequest = { fontsOpen = false }) {
+            for ((index, label) in TextFonts.boxFonts) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label, fontSize = 18.sp, fontFamily = familyOf(index)) },
+                    onClick = {
+                        vm.chooseTextStyle(style.copy(font = index))
+                        fontsOpen = false
+                    },
+                )
+            }
+        }
+    }
+    ToolButton("Letra más chica", onClick = { vm.stepTextSize(-1) }) { Text("A−", fontSize = 15.sp, color = Ink) }
+    ToolButton("Tamaño de letra: ${style.sizePt.roundToInt()} pt", width = 44.dp, onClick = {}) {
+        Text("${style.sizePt.roundToInt()}", fontSize = 16.sp, color = Ink)
+    }
+    ToolButton("Letra más grande", onClick = { vm.stepTextSize(1) }) { Text("A+", fontSize = 19.sp, color = Ink) }
+    ToolButton("Negrita", active = style.bold, onClick = { vm.chooseTextStyle(style.copy(bold = !style.bold)) }) {
+        Text("B", fontSize = 20.sp, color = Ink, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun familyOf(font: Int): androidx.compose.ui.text.font.FontFamily =
+    if (font == TextFonts.SYSTEM) androidx.compose.ui.text.font.FontFamily.Default
+    else androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(TextFonts.fonts[font].res))
 
 // ---- Botones ---------------------------------------------------------------------------------
 

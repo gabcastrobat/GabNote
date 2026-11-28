@@ -29,6 +29,9 @@ object HighlighterBlend {
  * PdfDocument solo sabe dibujar con Canvas: no puede copiar páginas de otro PDF, así que el texto
  * original sale como imagen (se ve y se imprime nítido, pero ya no se puede seleccionar).
  *
+ * Los textos de GabNote (Etapa 22) van encima de esa imagen como texto de verdad (se pueden
+ * seleccionar y buscar), y las cintas encima de todo, como en pantalla.
+ *
  * Se llama fuera del hilo principal. No toca el PDF original: solo lo lee.
  */
 class PdfExporter(private val context: Context) {
@@ -108,12 +111,24 @@ class PdfExporter(private val context: Context) {
             }
             val canvas = Canvas(bmp)
             templates.draw(canvas, page.template, m, bw, bh)
-            raster.drawItems(canvas, items, m, overPdf = pdfIndex != null)
+            // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
+            raster.drawItems(canvas, items.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
 
             val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), index + 1).create()
             val out = document.startPage(info)
+            out.canvas.save()
             out.canvas.scale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat())
             out.canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
+            out.canvas.restore()
+            // Hoja → puntos del PDF.
+            val toPts = Matrix(m).apply { postScale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat()) }
+            for (item in items) if (item is TextItem) TextRender.draw(out.canvas, context, item, toPts, cached = false, forPdf = true)
+            for (item in items) if (item is TapeItem) {
+                out.canvas.save()
+                out.canvas.concat(toPts)
+                Tapes.draw(out.canvas, item, covered = true)
+                out.canvas.restore()
+            }
             document.finishPage(out)
         } finally {
             bmp.recycle()

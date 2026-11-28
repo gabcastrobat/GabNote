@@ -19,12 +19,29 @@ object TextFonts {
         Font("Patrick Hand", R.font.patrick_hand),
     )
 
-    private val cache = HashMap<Int, Typeface>()
+    /** Etapa 22: la letra del sistema (solo en los cuadros de texto; no está en [fonts]). */
+    const val SYSTEM = 2
 
+    /** Fuentes del cuadro de texto, en el orden del menú: índice guardado y nombre. */
+    val boxFonts = listOf(SYSTEM to "Sistema", 0 to "Caveat", 1 to "Patrick Hand")
+
+    fun label(index: Int): String = boxFonts.firstOrNull { it.first == index }?.second ?: fonts[0].label
+
+    private val cache = HashMap<Int, Typeface>()
+    private val boldCache = HashMap<Int, Typeface>()
+
+    @Synchronized
     fun typeface(context: Context, index: Int): Typeface = cache.getOrPut(index) {
+        if (index == SYSTEM) return@getOrPut Typeface.DEFAULT
         val f = fonts[index.coerceIn(0, fonts.lastIndex)]
         ResourcesCompat.getFont(context, f.res) ?: Typeface.DEFAULT
     }
+
+    /** Con [bold], la negrita de la fuente (las manuscritas no traen: Android la simula). */
+    @Synchronized
+    fun typeface(context: Context, index: Int, bold: Boolean): Typeface =
+        if (!bold) typeface(context, index)
+        else boldCache.getOrPut(index) { Typeface.create(typeface(context, index), Typeface.BOLD) }
 
     class Fit(val size: Float, val width: Float, val height: Float)
 

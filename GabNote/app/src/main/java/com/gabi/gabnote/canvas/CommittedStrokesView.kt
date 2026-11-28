@@ -285,21 +285,19 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.restore()
     }
 
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
-
     private fun drawText(canvas: Canvas, item: TextItem, matrix: Matrix) {
-        textPaint.typeface = TextFonts.typeface(context, item.font)
-        textPaint.textSize = item.size
-        textPaint.color = item.color
-        canvas.save()
-        canvas.concat(matrix)
-        canvas.translate(item.cx, item.cy)
-        canvas.rotate(item.rotation)
-        // Caja centrada: la línea base queda donde corresponde según la fuente.
-        val m = textPaint.fontMetrics
-        canvas.drawText(item.text, -item.w / 2, -item.h / 2 - m.ascent, textPaint)
-        canvas.restore()
+        // Etapa 22: el cuadro que se está editando lo dibuja su EditText.
+        if (item.id == hiddenTextId) return
+        TextRender.draw(canvas, context, item, matrix, cached = true)
     }
+
+    /** Cuadro de texto que se está editando (no se dibuja aquí), o -1. */
+    var hiddenTextId: Long = -1
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     /** Recuadro de la zona ampliada y la ventana con la hoja a mayor tamaño. */
     private fun drawMagnifier(canvas: Canvas, lens: Magnifier, doc: PageDocument?) {

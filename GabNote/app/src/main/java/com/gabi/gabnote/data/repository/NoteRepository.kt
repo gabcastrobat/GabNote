@@ -403,7 +403,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
             TapeDataEntity(it.id, it.x0, it.y0, it.x1, it.y1, it.width, it.design)
         }
         val texts = change.added.filterIsInstance<TextItem>().map {
-            TextDataEntity(it.id, it.text, it.font, it.color, it.cx, it.cy, it.size, it.rotation, it.w, it.h)
+            TextDataEntity(it.id, it.text, it.font, it.color, it.cx, it.cy, it.size, it.rotation, it.w, it.h, it.boxWidth, it.bold)
         }
         val inks = change.added.filterIsInstance<InkItem>()
         enqueue {
@@ -469,7 +469,10 @@ class NoteRepository(private val db: GabNoteDatabase) {
             }
             val texts = rows.texts.map { r ->
                 val d = r.data
-                TextItem(r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation, d.width, d.height)
+                TextItem(
+                    r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation,
+                    d.width, d.height, d.boxWidth, d.bold,
+                )
             }
             strokes + images + tapes + texts
         }

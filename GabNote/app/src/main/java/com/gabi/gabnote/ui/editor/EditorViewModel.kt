@@ -702,6 +702,50 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         tool = Tool.Tag
     }
 
+    // ---- Cuadro de texto (Etapa 22) ------------------------------------------------------------
+
+    /** Estilo de los cuadros nuevos y del que se está editando. Se recuerda. */
+    var textStyle by mutableStateOf(
+        com.gabi.gabnote.tools.TextBoxStyle(
+            font = prefs.getInt("text_font", TextFonts.SYSTEM),
+            sizePt = prefs.getFloat("text_size_pt", 16f),
+            bold = prefs.getBoolean("text_bold", false),
+        )
+    )
+        private set
+
+    fun selectText() {
+        tool = Tool.Text
+    }
+
+    /** Hay un cuadro de texto abierto con el teclado (atrás lo cierra). */
+    var textEditing by mutableStateOf(false)
+
+    fun chooseTextStyle(style: com.gabi.gabnote.tools.TextBoxStyle) {
+        if (style == textStyle) return
+        textStyle = style
+        prefs.edit()
+            .putInt("text_font", style.font)
+            .putFloat("text_size_pt", style.sizePt)
+            .putBoolean("text_bold", style.bold)
+            .apply()
+    }
+
+    /** Un paso más grande ([step] = 1) o más chico (-1) en la lista de tamaños. */
+    fun stepTextSize(step: Int) {
+        val sizes = com.gabi.gabnote.tools.TextBoxStyle.SIZES_PT
+        val current = textStyle.sizePt
+        val next = if (step > 0) sizes.firstOrNull { it > current + 0.5f } ?: sizes.last()
+        else sizes.lastOrNull { it < current - 0.5f } ?: sizes.first()
+        chooseTextStyle(textStyle.copy(sizePt = next))
+    }
+
+    /** Se abrió un cuadro para editar: la barra muestra su estilo. */
+    fun onTextEditStarted(style: com.gabi.gabnote.tools.TextBoxStyle) {
+        if (tool != Tool.Text) tool = Tool.Text
+        chooseTextStyle(style)
+    }
+
     // ---- Herramientas -------------------------------------------------------------------------
 
     /** Último grosor de cada pluma de escritura, en mm. Se recuerda al cerrar la app. */

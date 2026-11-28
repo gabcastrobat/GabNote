@@ -203,7 +203,11 @@ data class TagEntity(
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
-/** Detalle de un texto embellecido: una línea con fuente manuscrita. */
+/**
+ * Detalle de un texto: una línea embellecida con fuente manuscrita ([boxWidth] = 0) o, desde la
+ * Etapa 22, un cuadro de texto escrito con teclado ([boxWidth] > 0: ancho del cuadro, en el que
+ * el texto se parte en líneas). [width]/[height] son siempre la caja medida.
+ */
 @Entity(
     tableName = "text_data",
     foreignKeys = [
@@ -218,7 +222,7 @@ data class TagEntity(
 data class TextDataEntity(
     @PrimaryKey val elementId: Long,
     val text: String,
-    /** Índice de la fuente en TextFonts (0 = Caveat, 1 = Patrick Hand). */
+    /** Índice de la fuente en TextFonts (0 = Caveat, 1 = Patrick Hand, 2 = la del sistema). */
     val font: Int,
     val colorArgb: Int,
     val centerX: Float,
@@ -227,6 +231,10 @@ data class TextDataEntity(
     val rotation: Float,
     val width: Float,
     val height: Float,
+    /** Etapa 22: ancho del cuadro de texto; 0 en los textos embellecidos de antes. */
+    @ColumnInfo(defaultValue = "0") val boxWidth: Float = 0f,
+    /** Etapa 22: negrita. */
+    @ColumnInfo(defaultValue = "0") val bold: Boolean = false,
 )
 
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------

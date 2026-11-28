@@ -26,6 +26,7 @@ enum class ToolIcon(val emoji: String, val label: String) {
     STICKERS("😀", "Stickers"),
     TAPE("🩹", "Cinta"),
     TAGS("🏷️", "Etiquetas"),
+    TEXT("🔤", "Texto"),
 
     // Utilidades
     RULER("📏", "Regla"),

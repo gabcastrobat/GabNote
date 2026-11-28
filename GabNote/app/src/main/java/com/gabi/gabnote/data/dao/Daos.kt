@@ -314,4 +314,80 @@ interface SyncDao {
 
     @Query("SELECT * FROM sync_outbox WHERE kind = :kind AND uid = :uid")
     suspend fun outboxFor(kind: SyncKind, uid: String): SyncOutboxEntity?
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun observeOutboxCount(): Flow<Int>
+
+    /** Quita solo esas filas: si una fila cambió mientras se subía, tiene otro id y se queda. */
+    @Query("DELETE FROM sync_outbox WHERE id IN (:ids)")
+    suspend fun deleteOutbox(ids: List<Long>)
+
+    // ---- Lo que se sube, leído por uid con los uid de sus padres ----------------------------
+
+    @Query("SELECT * FROM notebook WHERE uid IN (:uids)")
+    suspend fun notebooksByUid(uids: List<String>): List<NotebookEntity>
+
+    @Query(
+        "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
+            "WHERE p.uid IN (:uids)"
+    )
+    suspend fun pagesByUid(uids: List<String>): List<PageSyncRow>
+
+    @Query(
+        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid FROM element e " +
+            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId WHERE e.uid IN (:uids)"
+    )
+    suspend fun elementsByUid(uids: List<String>): List<ElementSyncRow>
+
+    @Query(
+        "SELECT t.*, p.uid AS pageUid, n.uid AS notebookUid FROM tag t " +
+            "JOIN page p ON p.id = t.pageId JOIN notebook n ON n.id = t.notebookId WHERE t.uid IN (:uids)"
+    )
+    suspend fun tagsByUid(uids: List<String>): List<TagSyncRow>
+
+    @Query("SELECT * FROM stroke_data WHERE elementId IN (:ids)")
+    suspend fun strokeData(ids: List<Long>): List<StrokeDataEntity>
+
+    @Query("SELECT * FROM image_data WHERE elementId IN (:ids)")
+    suspend fun imageData(ids: List<Long>): List<ImageDataEntity>
+
+    @Query("SELECT * FROM tape_data WHERE elementId IN (:ids)")
+    suspend fun tapeData(ids: List<Long>): List<TapeDataEntity>
+
+    @Query("SELECT * FROM text_data WHERE elementId IN (:ids)")
+    suspend fun textData(ids: List<Long>): List<TextDataEntity>
+
+    @Query("SELECT * FROM tombstone WHERE uid IN (:uids)")
+    suspend fun tombstonesByUid(uids: List<String>): List<TombstoneEntity>
+
+    // ---- Carga inicial: todo lo que existe entra al outbox (sin pisar borrados pendientes) ----
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'NOTEBOOK', uid, 'UPSERT', :now FROM notebook ORDER BY id")
+    suspend fun seedNotebooks(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'PAGE', uid, 'UPSERT', :now FROM page ORDER BY notebookId, position")
+    suspend fun seedPages(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'ELEMENT', uid, 'UPSERT', :now FROM element ORDER BY pageId, zIndex, id")
+    suspend fun seedElements(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TAG', uid, 'UPSERT', :now FROM tag ORDER BY id")
+    suspend fun seedTags(now: Long)
+
+    @Transaction
+    suspend fun seedAll(now: Long) {
+        seedNotebooks(now)
+        seedPages(now)
+        seedElements(now)
+        seedTags(now)
+    }
 }
+
+/** Hoja con el uid de su cuaderno, para subirla. */
+class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)
+
+/** Elemento con los uid de su hoja y su cuaderno, para subirlo. */
+class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String)
+
+/** Etiqueta con los uid de su hoja y su cuaderno, para subirla. */
+class TagSyncRow(@Embedded val tag: TagEntity, val pageUid: String, val notebookUid: String)

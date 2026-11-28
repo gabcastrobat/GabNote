@@ -1,6 +1,9 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
 }
@@ -16,6 +19,16 @@ android {
         versionCode = 2
         versionName = "0.2-etapa1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Etapa 16: direcciones del proyecto Neon, desde local.properties (fuera del repo).
+        // Si faltan, la app funciona en modo local y no ofrece iniciar sesión.
+        val local = Properties().apply {
+            rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+        }
+        fun neon(key: String) = "\"" + (local.getProperty("gabnote.$key") ?: "") + "\""
+        buildConfigField("String", "NEON_AUTH_URL", neon("neonAuthUrl"))
+        buildConfigField("String", "NEON_DATA_API_URL", neon("neonDataApiUrl"))
+        buildConfigField("String", "NEON_FILES_URL", neon("neonFilesUrl"))
     }
 
     buildTypes {
@@ -36,6 +49,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -77,6 +91,13 @@ dependencies {
     ksp(libs.room.compiler)
 
     implementation(libs.mlkit.digital.ink)
+
+    // Sincronización (Etapa 16): Ktor + kotlinx.serialization, WorkManager y ciclo de vida de la app.
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.lifecycle.process)
 
     // room-testing (pruebas de migración) necesita kotlinx-serialization 1.8; la app traía 1.7.3
     // y Gradle obliga a las pruebas a usar la misma versión que la app.

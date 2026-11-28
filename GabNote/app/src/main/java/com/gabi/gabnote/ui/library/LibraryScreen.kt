@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.dao.NotebookSummary
 import com.gabi.gabnote.tools.PageTemplate
+import com.gabi.gabnote.ui.account.AccountButton
+import com.gabi.gabnote.ui.account.InitialUploadCard
 import java.text.DateFormat
 import java.util.Date
 
@@ -62,7 +64,7 @@ private val Accent = Color(0xFF3F51B5)
 
 /** Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. */
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit) {
+fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}) {
     val notebooks by vm.notebooks.collectAsState()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<NotebookSummary?>(null) }
@@ -78,13 +80,18 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit) {
             .background(Background)
             .statusBarsPadding(),
     ) {
-        Text(
-            text = "Cuadernos",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            color = Ink,
-            modifier = Modifier.padding(start = 32.dp, top = 28.dp, bottom = 8.dp),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Cuadernos",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                modifier = Modifier.weight(1f).padding(start = 32.dp, top = 28.dp, bottom = 8.dp),
+            )
+            // Etapa 16: cuenta para sincronizar.
+            Box(Modifier.padding(top = 20.dp, end = 24.dp)) { AccountButton(onClick = onAccount) }
+        }
+        InitialUploadCard()
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 180.dp),
             contentPadding = PaddingValues(24.dp),

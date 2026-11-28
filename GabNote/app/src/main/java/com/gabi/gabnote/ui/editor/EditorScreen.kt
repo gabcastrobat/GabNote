@@ -249,6 +249,23 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
             Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp)
         }
 
+        // Etapa 20b: aviso de hoja borrada con "Deshacer"; a los 5 s se borra de verdad.
+        LaunchedEffect(vm.pendingDelete) {
+            if (vm.pendingDelete != null) {
+                kotlinx.coroutines.delay(DELETE_UNDO_MS)
+                vm.commitPendingDelete()
+            }
+        }
+        if (!(compact && panel == SidePanel.PAGES)) {
+            DeleteSnackbar(
+                vm,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (compact) 64.dp else 80.dp, start = 16.dp, end = 16.dp)
+                    .widthIn(max = 420.dp),
+            )
+        }
+
         if (vm.importing) {
             Pill(modifier = Modifier.align(Alignment.Center), onClick = {}) { Text("Insertando…", fontSize = 14.sp) }
         }
@@ -368,6 +385,9 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
 }
 
 private enum class SidePanel { NONE, STICKERS, TAGS, PAGES }
+
+/** Cuánto dura "Deshacer" después de borrar una hoja. */
+private const val DELETE_UNDO_MS = 5_000L
 
 /** Archivo temporal para la foto de la cámara, compartido con la app de cámara vía FileProvider. */
 private fun cameraFileUri(context: Context): Uri {

@@ -145,6 +145,47 @@ interface PageDao {
 
     @Query("SELECT id FROM page")
     suspend fun allIds(): List<Long>
+
+    // ---- Acciones del panel de hojas (Etapa 20b) ------------------------------------------
+
+    @Query("SELECT * FROM page WHERE id = :id")
+    suspend fun get(id: Long): PageEntity?
+
+    @Query("UPDATE page SET position = :position, updatedAt = :now WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Double, now: Long)
+
+    @Query("DELETE FROM stroke_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteStrokeDataOf(pageId: Long)
+
+    @Query("DELETE FROM image_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteImageDataOf(pageId: Long)
+
+    @Query("DELETE FROM tape_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteTapeDataOf(pageId: Long)
+
+    @Query("DELETE FROM text_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteTextDataOf(pageId: Long)
+
+    @Query("DELETE FROM tag WHERE pageId = :pageId")
+    suspend fun deleteTagsOf(pageId: Long)
+
+    @Query("DELETE FROM element WHERE pageId = :pageId")
+    suspend fun deleteElementsOf(pageId: Long)
+
+    @Query("DELETE FROM page WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** Borra la hoja con sus elementos y etiquetas, de hijos a padre. */
+    @Transaction
+    suspend fun deleteWithContent(id: Long) {
+        deleteStrokeDataOf(id)
+        deleteImageDataOf(id)
+        deleteTapeDataOf(id)
+        deleteTextDataOf(id)
+        deleteTagsOf(id)
+        deleteElementsOf(id)
+        delete(id)
+    }
 }
 
 /** Un trazo leído de la base: columnas de element + stroke_data. */
@@ -216,6 +257,22 @@ interface ElementDao {
 
     @Query("SELECT file FROM image_data")
     suspend fun allImageFiles(): List<String>
+
+    // Filas completas de una hoja, para duplicarla (Etapa 20b).
+    @Query("SELECT * FROM element WHERE pageId = :pageId")
+    suspend fun elementsOfPage(pageId: Long): List<ElementEntity>
+
+    @Query("SELECT * FROM stroke_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun strokeDataOfPage(pageId: Long): List<StrokeDataEntity>
+
+    @Query("SELECT * FROM image_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun imageDataOfPage(pageId: Long): List<ImageDataEntity>
+
+    @Query("SELECT * FROM tape_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun tapeDataOfPage(pageId: Long): List<TapeDataEntity>
+
+    @Query("SELECT * FROM text_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun textDataOfPage(pageId: Long): List<TextDataEntity>
 
     @Query("SELECT COALESCE(MAX(id), 0) FROM element")
     suspend fun maxId(): Long

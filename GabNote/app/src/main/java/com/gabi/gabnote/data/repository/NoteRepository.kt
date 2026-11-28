@@ -37,6 +37,7 @@ import com.gabi.gabnote.data.entity.SyncKind
 import com.gabi.gabnote.data.entity.SyncOp
 import com.gabi.gabnote.data.entity.SyncOutboxEntity
 import com.gabi.gabnote.data.entity.TombstoneEntity
+import com.gabi.gabnote.data.entity.newUid
 import com.gabi.gabnote.data.entity.FileOutboxEntity
 import com.gabi.gabnote.sync.FileKind
 import com.gabi.gabnote.tools.PageTemplate
@@ -236,6 +237,123 @@ class NoteRepository(private val db: GabNoteDatabase) {
             recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
         }
     }
+
+    // ---- Acciones del panel de hojas (Etapa 20b) ---------------------------------------------
+    // Cada una lee el orden y escribe las posiciones en una sola transacción de Room.
+
+    /**
+     * Dentro de una transacción: posición para una hoja que va al lugar [index] de [others]
+     * (las demás hojas, en orden). Si no cabe entre sus vecinas, renumera [others] y lo anota.
+     */
+    private suspend fun positionFor(others: List<PageEntity>, index: Int, now: Long): Double {
+        PagePositions.between(others.map { it.position }, index)?.let { return it }
+        val fresh = PagePositions.renumbered(others.size, index)
+        val changed = others.filterIndexed { i, p -> p.position != fresh[i] }
+        others.forEachIndexed { i, p -> if (p.position != fresh[i]) db.pageDao().setPosition(p.id, fresh[i], now) }
+        recordUpserts(SyncKind.PAGE, changed.map { it.uid }, now)
+        return index.toDouble()
+    }
+
+    /** Hoja nueva en el lugar [index] (0 = primera), con el formato [template]. */
+    suspend fun insertPage(notebookId: Long, index: Int, template: PageTemplate): PageEntity = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val pages = db.pageDao().pagesOf(notebookId)
+            val position = positionFor(pages, index.coerceIn(0, pages.size), now)
+            val page = newPage(notebookId, position, template, now)
+            val id = db.pageDao().insert(page)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
+            page.copy(id = id)
+        }
+    }
+
+    /**
+     * Copia de la hoja [pageId] justo después de ella: mismo formato y página del PDF, y una copia
+     * de cada elemento (trazos, formas, fotos, stickers, cintas y textos) con ids nuevos. Las fotos
+     * comparten el archivo. Las etiquetas no se copian: marcan un lugar, y quedan en la original.
+     */
+    suspend fun duplicatePage(notebookId: Long, pageId: Long): PageEntity? {
+        prepareIds()
+        return run {
+            db.withTransaction {
+                val now = System.currentTimeMillis()
+                val pages = db.pageDao().pagesOf(notebookId)
+                val index = pages.indexOfFirst { it.id == pageId }
+                if (index < 0) return@withTransaction null
+                val source = pages[index]
+                val position = positionFor(pages, index + 1, now)
+                val copy = source.copy(id = 0, position = position, updatedAt = now, uid = newUid())
+                val newPageId = db.pageDao().insert(copy)
+
+                val elements = db.elementDao().elementsOfPage(pageId)
+                val ids = elements.associate { it.id to newElementId() }
+                val newElements = elements.map {
+                    it.copy(id = ids.getValue(it.id), pageId = newPageId, createdAt = now, uid = newUid())
+                }
+                val strokes = db.elementDao().strokeDataOfPage(pageId).map {
+                    StrokeDataEntity(ids.getValue(it.elementId), it.brushFamily, it.colorArgb, it.size, it.epsilon, it.inputs)
+                }
+                val images = db.elementDao().imageDataOfPage(pageId).map { it.copy(elementId = ids.getValue(it.elementId)) }
+                val tapes = db.elementDao().tapeDataOfPage(pageId).map { it.copy(elementId = ids.getValue(it.elementId)) }
+                val texts = db.elementDao().textDataOfPage(pageId).map { it.copy(elementId = ids.getValue(it.elementId)) }
+                db.elementDao().applyChange(emptyList(), newElements, strokes, images, tapes, texts)
+
+                db.notebookDao().touch(notebookId, now)
+                recordUpserts(SyncKind.PAGE, listOf(copy.uid), now)
+                recordUpserts(SyncKind.ELEMENT, newElements.map { it.uid }, now)
+                copy.copy(id = newPageId)
+            }
+        }
+    }
+
+    /** Lleva la hoja [pageId] al lugar [toIndex] del cuaderno. Sus etiquetas van con ella. */
+    suspend fun movePage(notebookId: Long, pageId: Long, toIndex: Int) = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val pages = db.pageDao().pagesOf(notebookId)
+            val page = pages.firstOrNull { it.id == pageId } ?: return@withTransaction
+            val others = pages.filter { it.id != pageId }
+            val target = toIndex.coerceIn(0, others.size)
+            if (pages.indexOf(page) == target) return@withTransaction
+            db.pageDao().setPosition(pageId, positionFor(others, target, now), now)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
+        }
+    }
+
+    /**
+     * Borra la hoja [pageId] con sus elementos y etiquetas. Una sola lápida de la hoja basta: la
+     * nube y el otro dispositivo borran todo lo que tiene. Un cuaderno nunca queda sin hojas.
+     * Devuelve false si no se borró.
+     */
+    suspend fun deletePage(notebookId: Long, pageId: Long): Boolean = run { deletePageNow(notebookId, pageId) }
+
+    /**
+     * Igual que [deletePage], pero entra a la cola ya mismo (sin esperar): lo que se pida después
+     * desde la pantalla ya ve la hoja borrada. [after] corre en la cola con el resultado.
+     */
+    fun deletePageQueued(notebookId: Long, pageId: Long, after: suspend (Boolean) -> Unit) = enqueue {
+        val deleted = try {
+            deletePageNow(notebookId, pageId)
+        } catch (e: Exception) {
+            android.util.Log.e("GabNote", "No se pudo borrar la hoja", e)
+            false
+        }
+        after(deleted)
+    }
+
+    private suspend fun deletePageNow(notebookId: Long, pageId: Long): Boolean =
+        db.withTransaction {
+            val pages = db.pageDao().pagesOf(notebookId)
+            val page = pages.firstOrNull { it.id == pageId }
+            if (page == null || pages.size <= 1) return@withTransaction false
+            val now = System.currentTimeMillis()
+            db.pageDao().deleteWithContent(pageId)
+            db.notebookDao().touch(notebookId, now)
+            recordDeletes(SyncKind.PAGE, listOf(page.uid), now)
+            true
+        }
 
     private fun newPage(notebookId: Long, position: Double, template: PageTemplate, now: Long) =
         PageEntity(

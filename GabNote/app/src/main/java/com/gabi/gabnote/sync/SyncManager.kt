@@ -205,6 +205,20 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
         }
     }
 
+    /**
+     * Limpia pronto las copias que ya nadie usa (Etapa 20b, al borrar una hoja), con las reglas de
+     * la Etapa 17: sin sesión, ahora; con sesión, después de la próxima bajada exitosa (sin esperar
+     * las 6 h), porque otro dispositivo puede haber agregado algo que use esos archivos.
+     */
+    fun cleanUpMediaSoon() {
+        if (auth.session.value == null) {
+            (context.applicationContext as GabNoteApp).repository.cleanUpMedia(context)
+            return
+        }
+        prefs.lastCleanUp = 0
+        requestSync(delaySeconds = DEBOUNCE_SECONDS)
+    }
+
     /** Programa una sincronización (reemplaza la que estaba esperando: así funciona el debounce). */
     fun requestSync(delaySeconds: Long = 0) {
         if (!SyncConfig.enabled || auth.session.value == null) return

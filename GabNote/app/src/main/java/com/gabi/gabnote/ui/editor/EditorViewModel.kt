@@ -153,6 +153,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(id: Long) {
         if (notebookId == id) return
+        commitPendingDelete()
         notebookId = id
         deletedRemotely = false
         pages = emptyList()
@@ -186,6 +187,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        commitPendingDelete()
         notebookId = null
         document = null
         loaded.clear()
@@ -196,6 +198,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        commitPendingDelete()
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
         pdf?.close()
         super.onCleared()
     }
@@ -246,6 +250,114 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Elementos de la hoja si ya está abierta (más rápido que leerlos de la base), o null. */
     fun itemsInMemory(pageId: Long): List<PageItem>? = loaded[pageId]?.items?.toList()
+
+    // ---- Acciones del panel de hojas (Etapa 20b) ------------------------------------------
+
+    /**
+     * Ejecuta [block] (una acción sobre las hojas) de a una; al terminar relee las hojas y, si
+     * [block] devuelve una hoja, lleva a ella.
+     */
+    private fun pageAction(block: suspend (notebook: Long) -> PageEntity?) {
+        val id = notebookId ?: return
+        if (busy) return
+        commitPendingDelete()
+        busy = true
+        viewModelScope.launch {
+            try {
+                val goTo = block(id)
+                if (notebookId != id) return@launch
+                reloadPages(id)
+                goTo?.let { page -> pages.indexOfFirst { it.id == page.id }.takeIf { it >= 0 }?.let(::showPage) }
+            } catch (e: Exception) {
+                android.util.Log.e("GabNote", "Acción de hojas", e)
+                message = "No se pudo cambiar las hojas"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Hoja nueva en el lugar [index], con el formato de la hoja que está abierta. */
+    fun insertPageAt(index: Int) {
+        val template = currentTemplate
+        pageAction { nb -> repository.insertPage(nb, index, template) }
+    }
+
+    fun duplicatePage(page: PageEntity) = pageAction { nb ->
+        repository.duplicatePage(nb, page.id).also { if (it != null) message = "Hoja duplicada" }
+    }
+
+    /** Lleva la hoja [pageId] al lugar [toIndex]. Se ve enseguida; la base se pone al día después. */
+    fun movePage(pageId: Long, toIndex: Int) {
+        val from = pages.indexOfFirst { it.id == pageId }
+        if (from < 0 || busy || from == toIndex) return
+        val currentId = currentPage?.id
+        pages = pages.toMutableList().apply { add(toIndex.coerceIn(0, lastIndex), removeAt(from)) }
+        pages.indexOfFirst { it.id == currentId }.takeIf { it >= 0 }?.let { pageIndex = it }
+        pageAction { nb -> repository.movePage(nb, pageId, toIndex); null }
+    }
+
+    /** Hoja borrada que todavía se puede recuperar con "Deshacer" (5 s). [number]: era la hoja N. */
+    class PendingDelete(val notebookId: Long, val page: PageEntity, val number: Int, val wasCurrent: Boolean)
+
+    var pendingDelete by mutableStateOf<PendingDelete?>(null)
+        private set
+
+    /**
+     * Borrar: la hoja sale de la lista enseguida, pero se borra de verdad al vencer el aviso (o al
+     * salir del cuaderno o de la app). Así "Deshacer" no tiene que pelear con una lápida ya subida.
+     */
+    fun deletePage(page: PageEntity) {
+        val id = notebookId ?: return
+        if (busy) return
+        if (pages.size <= 1) {
+            message = "Un cuaderno necesita al menos una hoja"
+            return
+        }
+        commitPendingDelete()
+        val index = pages.indexOfFirst { it.id == page.id }
+        if (index < 0) return
+        val currentId = currentPage?.id
+        pendingDelete = PendingDelete(id, page, index + 1, wasCurrent = currentId == page.id)
+        pages = pages.filter { it.id != page.id }
+        if (currentId == page.id) showPage(index.coerceAtMost(pages.lastIndex))
+        else pages.indexOfFirst { it.id == currentId }.takeIf { it >= 0 }?.let { pageIndex = it }
+    }
+
+    fun undoDelete() {
+        val pending = pendingDelete ?: return
+        pendingDelete = null
+        if (notebookId != pending.notebookId) return
+        viewModelScope.launch {
+            reloadPages(pending.notebookId)
+            if (pending.wasCurrent) pages.indexOfFirst { it.id == pending.page.id }.takeIf { it >= 0 }?.let(::showPage)
+        }
+    }
+
+    /** Borra de verdad la hoja pendiente, si hay. Lo de la cola del repositorio sigue aunque se cierre la pantalla. */
+    fun commitPendingDelete() {
+        val pending = pendingDelete ?: return
+        pendingDelete = null
+        loaded.remove(pending.page.id)
+        val app = getApplication<GabNoteApp>()
+        repository.deletePageQueued(pending.notebookId, pending.page.id) { deleted ->
+            if (deleted) {
+                thumbnails.invalidate(listOf(pending.page.id))
+                // Fotos y stickers que solo estaban en esa hoja (Etapa 17: con sus protecciones).
+                app.sync.cleanUpMediaSoon()
+            }
+        }
+    }
+
+    /** Al pasar la app a segundo plano, lo pendiente se borra (si la cierran, no vuelve sola). */
+    private val stopObserver = object : androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) = commitPendingDelete()
+    }
+
+    init {
+        // Aquí y no arriba: stopObserver ya tiene que existir.
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(stopObserver)
+    }
 
     /** Dedo a la derecha: hoja anterior. */
     fun previousPage() {
@@ -305,7 +417,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun reloadPages(id: Long) {
         val currentId = currentPage?.id
-        val fresh = repository.pagesOf(id)
+        val hidden = pendingDelete?.page?.id
+        val fresh = repository.pagesOf(id).filter { it.id != hidden }
         if (notebookId != id) return
         repository.notebook(id)?.let { notebookTitle = it.title }
         pages = fresh

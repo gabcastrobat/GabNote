@@ -51,10 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.entity.TagEntity
-import com.gabi.gabnote.data.entity.PageEntity
-import com.gabi.gabnote.canvas.PageSize
-import androidx.compose.foundation.border
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import com.gabi.gabnote.data.media.MediaFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -71,7 +67,7 @@ private val thumbCache = LruCache<String, Bitmap>(80)
  * dentro de una hoja inferior: ocupa el ancho y no lleva marco propio.
  */
 @Composable
-private fun SidePanelFrame(
+internal fun SidePanelFrame(
     title: String,
     onClose: () -> Unit,
     modifier: Modifier,
@@ -294,87 +290,4 @@ fun TagNameDialog(thumbnail: Bitmap?, onSave: (String) -> Unit, onDismiss: () ->
         confirmButton = { TextButton(onClick = { onSave(name) }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
-}
-
-// ---- Panel de hojas (Etapa 20a) ---------------------------------------------------------------
-
-private val Accent = Color(0xFF3F51B5)
-private val Edge = Color(0xFFD9DCE4)
-
-/**
- * Todas las hojas del cuaderno en cuadrícula: miniatura y número; la actual va marcada.
- * Solo se componen las celdas a la vista (LazyVerticalGrid) y cada una pide su miniatura al
- * aparecer; si sale de la pantalla antes de tenerla, el pedido se cancela.
- */
-@Composable
-fun PagesPanel(
-    vm: EditorViewModel,
-    onGo: (Int) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    inSheet: Boolean = false,
-) {
-    SidePanelFrame("Hojas (${vm.pages.size})", onClose, modifier, inSheet, width = 400.dp, atStart = true) {
-        // Abre con la hoja actual a la vista (dos filas más arriba, si hay).
-        val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState(
-            initialFirstVisibleItemIndex = (vm.pageIndex - 6).coerceAtLeast(0),
-        )
-        LazyVerticalGrid(
-            state = grid,
-            columns = GridCells.Adaptive(104.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 8.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            itemsIndexed(vm.pages, key = { _, page -> page.id }) { index, page ->
-                PageCell(
-                    vm = vm,
-                    page = page,
-                    number = index + 1,
-                    current = index == vm.pageIndex,
-                    onClick = { onGo(index) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PageCell(vm: EditorViewModel, page: PageEntity, number: Int, current: Boolean, onClick: () -> Unit) {
-    val thumbs = vm.thumbnails
-    // Lo que haya en memoria se ve enseguida; si la hoja cambió, se rehace.
-    val bitmap by produceState(initialValue = thumbs.cached(page), page.id, page.updatedAt) {
-        thumbs.get(page, vm.pdfFile, vm.itemsInMemory(page.id))?.let { value = it }
-    }
-    val shape = RoundedCornerShape(6.dp)
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(PageSize.WIDTH / PageSize.HEIGHT)
-                .border(if (current) 3.dp else 1.dp, if (current) Accent else Edge, shape)
-                .padding(if (current) 3.dp else 1.dp)
-                .clip(shape)
-                .background(Color.White),
-        ) {
-            bitmap?.let {
-                val image = remember(it) { it.asImageBitmap() }
-                Image(image, contentDescription = "Hoja $number", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "$number",
-            fontSize = 13.sp,
-            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-            color = if (current) Accent else Muted,
-        )
-    }
 }

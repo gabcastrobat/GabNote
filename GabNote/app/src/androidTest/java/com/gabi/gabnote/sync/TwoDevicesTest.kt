@@ -221,4 +221,30 @@ class TwoDevicesTest {
         assertEquals(0, fresh.db.syncApplyDao().inboxCount())
         assertNull(fresh.db.syncApplyDao().state("nada"))
     }
+
+    @Test
+    fun acciones_de_hojas_llegan_igual_al_otro_dispositivo() = runBlocking {
+        // Etapa 20b: insertar, duplicar, mover y borrar en la tablet; el celular dibuja a la vez
+        // en la hoja que se borra (borrar gana).
+        val (tablet, phone, ids) = pair()
+        val (nb, first) = ids
+        val nbId = tablet.notebookId(nb)
+        val second = tablet.repo.addPage(nbId, PageTemplate.BLANK).uid
+        tablet.draw(nb, first, 2)
+        tablet.sync(); phone.sync()
+
+        val inserted = tablet.repo.insertPage(nbId, 0, PageTemplate.LINED).uid
+        val copy = tablet.repo.duplicatePage(nbId, tablet.pageId(first))!!.uid
+        tablet.repo.movePage(nbId, tablet.pageId(second), 1)
+        phone.draw(nb, second, 3)
+        tablet.repo.deletePage(nbId, tablet.pageId(second))
+
+        tablet.sync(); phone.sync(); tablet.sync()
+        val order = listOf(inserted, first, copy)
+        assertEquals(order, tablet.pageUidsInOrder(nb))
+        assertEquals(order, phone.pageUidsInOrder(nb))
+        // 2 cintas en la original y 2 en la copia; las 3 del celular se fueron con la hoja borrada.
+        assertEquals(4, tablet.elementUids().size)
+        assertEquals(tablet.elementUids(), phone.elementUids())
+    }
 }

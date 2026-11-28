@@ -133,6 +133,50 @@ class LayersTest {
     }
 
     @Test
+    fun mover_a_capa_es_un_paso_de_deshacer_se_guarda_y_llega_al_otro() = runBlocking {
+        val tablet = device("tablet-mover")
+        val phone = device("phone-mover")
+        val nb = tablet.repo.createNotebook("Biología", 0, PageTemplate.BLANK)
+        val page = tablet.repo.pagesOf(nb).single()
+        val capa = tablet.repo.addLayer(nb, page.id, "Dibujos", 1)
+        lateinit var doc: PageDocument
+        doc = PageDocument(emptyList(), { nextId++ }) { tablet.repo.persist(nb, page.id, it, doc.layerOf) }
+        val a = tape()
+        val b = tape(300f)
+        doc.commit(Change(emptyList(), listOf(a, b)))
+
+        assertEquals(2, doc.moveToLayer(listOf(a, b), capa))
+        assertEquals("ya estaban ahí: nada que hacer", 0, doc.moveToLayer(listOf(a), capa))
+        assertEquals(listOf(a.id, b.id), doc.items.map { it.id })
+        tablet.flush()
+        assertEquals(mapOf(a.id to capa, b.id to capa), tablet.repo.elementLayers(page.id))
+
+        // Llega al otro dispositivo en su capa.
+        tablet.sync(); phone.sync()
+        val phonePage = phone.db.syncApplyDao().page(page.uid)!!
+        val phoneCapa = phone.repo.layersOf(phonePage.id).first { it.name == "Dibujos" }.id
+        assertEquals(listOf(phoneCapa, phoneCapa), phone.repo.elementLayers(phonePage.id).values.toList())
+
+        // Un solo deshacer los devuelve a la Principal; rehacer los vuelve a pasar.
+        doc.undo()
+        assertNull(doc.layerKey(a))
+        assertNull(doc.layerKey(b))
+        assertEquals(2, doc.items.size)
+        tablet.flush()
+        assertEquals(mapOf(a.id to null, b.id to null), tablet.repo.elementLayers(page.id))
+        doc.redo()
+        assertEquals(capa, doc.layerKey(b))
+        tablet.flush()
+        assertEquals(mapOf(a.id to capa, b.id to capa), tablet.repo.elementLayers(page.id))
+
+        // Capas ocultas del cuaderno (para la pregunta de exportar).
+        assertEquals(0, tablet.repo.hiddenLayers(nb))
+        tablet.repo.updateLayer(page.id, capa, "Dibujos", 1, visible = false, locked = false)
+        tablet.flush()
+        assertEquals(1, tablet.repo.hiddenLayers(nb))
+    }
+
+    @Test
     fun el_pdf_no_lleva_las_capas_ocultas() {
         fun darkPixels(hidden: Boolean): Int {
             val t = TapeItem(1, 0, 200f, 1000f, 1700f, 1000f, 300f, 0)

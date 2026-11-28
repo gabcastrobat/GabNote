@@ -101,9 +101,10 @@ fun EditorScreen(
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         if (uri != null) vm.exportPdf(uri)
     }
-    fun chooseExportPlace(withTapes: Boolean) {
+    fun chooseExportPlace(withTapes: Boolean, withHidden: Boolean) {
         vm.askExport = false
         vm.exportWithTapes = withTapes
+        vm.exportHiddenLayers = withHidden
         runCatching { savePdf.launch(vm.exportFileName) }
             .onFailure { vm.message = "No hay un selector de archivos disponible" }
     }
@@ -174,6 +175,8 @@ fun EditorScreen(
                     onGrow = vm::growPage
                     // Etapa 28: enlaces.
                     onLinkZone = { zone -> vm.linkZone = zone }
+                    // Etapa 29b.
+                    onMoveToLayer = { items -> vm.movingToLayer = items }
                     onOpenLink = { link -> vm.openLink(link, onOpenNotebook) }
                     onEditLink = { link -> vm.editingLink = link }
                     // Etapa 29a.
@@ -233,7 +236,7 @@ fun EditorScreen(
                         vm.message = "➰ Encierra la escritura y toca ✨"
                     }
                 },
-                onExportPdf = { vm.askExport = true },
+                onExportPdf = vm::startExport,
                 onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
@@ -261,7 +264,7 @@ fun EditorScreen(
                         vm.message = "➰ Encierra la escritura y toca ✨"
                     }
                 },
-                onExportPdf = { vm.askExport = true },
+                onExportPdf = vm::startExport,
                 onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
@@ -420,22 +423,75 @@ fun EditorScreen(
     }
 
     if (vm.askExport) {
+        // Etapa 29b: con capas ocultas en el cuaderno, también pregunta si van al PDF.
+        var withTapes by remember { mutableStateOf(true) }
+        var withHidden by remember { mutableStateOf(false) }
+        val hidden = vm.hiddenLayerCount
         AlertDialog(
             onDismissRequest = { vm.askExport = false },
             title = { Text("📄 Exportar PDF") },
             text = {
-                Text(
-                    "Se crea un PDF nuevo con las páginas y todo lo que anotaste; el original no cambia.\n\n" +
-                        "¿Incluyo las cintas 🩹? Si las incluyes, en el PDF tapan lo que cubren."
-                )
-            },
-            confirmButton = { TextButton(onClick = { chooseExportPlace(withTapes = true) }) { Text("Con cintas") } },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { vm.askExport = false }) { Text("Cancelar") }
-                    TextButton(onClick = { chooseExportPlace(withTapes = false) }) { Text("Sin cintas") }
+                Column {
+                    Text("Se crea un PDF nuevo con las páginas y todo lo que anotaste; el original no cambia.")
+                    Spacer(Modifier.height(12.dp))
+                    ExportOption(
+                        checked = withTapes,
+                        onChange = { withTapes = it },
+                        title = "Incluir las cintas 🩹",
+                        detail = "En el PDF tapan lo que cubren.",
+                    )
+                    if (hidden > 0) {
+                        ExportOption(
+                            checked = withHidden,
+                            onChange = { withHidden = it },
+                            title = "Incluir las capas ocultas 🗂️",
+                            detail = if (hidden == 1) "Hay 1 capa oculta en el cuaderno." else "Hay $hidden capas ocultas en el cuaderno.",
+                        )
+                    }
                 }
             },
+            confirmButton = {
+                TextButton(onClick = { chooseExportPlace(withTapes, withHidden && hidden > 0) }) { Text("Exportar") }
+            },
+            dismissButton = { TextButton(onClick = { vm.askExport = false }) { Text("Cancelar") } },
+        )
+    }
+    // Etapa 29b: "Mover a capa" del lazo.
+    vm.movingToLayer?.let { items ->
+        val current = vm.layersOfMoving()
+        AlertDialog(
+            onDismissRequest = { vm.movingToLayer = null },
+            title = { Text("🗂️ Mover a capa") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (items.size == 1) "1 cosa seleccionada." else "${items.size} cosas seleccionadas.",
+                        color = Color(0xFF6B7180), fontSize = 13.sp,
+                    )
+                    // La de arriba primero, como en el panel.
+                    for (layer in vm.layers.asReversed()) {
+                        val here = current == setOf(layer.key)
+                        TextButton(
+                            onClick = { vm.moveToLayer(layer) },
+                            enabled = !here,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                buildString {
+                                    append(layer.name)
+                                    if (!layer.visible) append("  🚫")
+                                    if (layer.locked) append("  🔒")
+                                    if (here) append("  (ya está aquí)")
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                fontSize = 16.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.movingToLayer = null }) { Text("Cancelar") } },
         )
     }
     vm.exportProgress?.let { (done, total) ->
@@ -479,6 +535,21 @@ private fun cameraFileUri(context: Context): Uri {
 }
 
 /** "Hoja X de N · Formato". Al tocarlo se elige el formato de esta hoja. */
+/** Una casilla con título y detalle (pregunta de exportar). */
+@Composable
+private fun ExportOption(checked: Boolean, onChange: (Boolean) -> Unit, title: String, detail: String) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = onChange)
+        Column {
+            Text(title, fontSize = 15.sp)
+            Text(detail, fontSize = 12.sp, color = Color(0xFF6B7180))
+        }
+    }
+}
+
 @Composable
 private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, compact: Boolean = false) {
     val total = vm.pages.size

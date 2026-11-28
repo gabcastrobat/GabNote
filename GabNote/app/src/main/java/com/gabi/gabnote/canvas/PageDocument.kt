@@ -205,9 +205,19 @@ fun ImageItem.croppedTo(r: RectF): ImageItem? {
     return copy(cx = ncx, cy = ncy, w = w * (u1 - u0), h = h * (v1 - v0), crop = newCrop)
 }
 
-/** Un cambio en la hoja: lo que se quitó y lo que se agregó. Deshacer = aplicar el inverso. */
-class Change(val removed: List<PageItem>, val added: List<PageItem>) {
-    fun inverse() = Change(removed = added, added = removed)
+/**
+ * Un cambio en la hoja: lo que se quitó y lo que se agregó. Deshacer = aplicar el inverso.
+ *
+ * [layers] fija la capa de lo agregado y [removedLayers] guarda la que tenía lo quitado (Etapa 29b:
+ * mover a otra capa); vacíos = cada cosa conserva o hereda su capa como siempre.
+ */
+class Change(
+    val removed: List<PageItem>,
+    val added: List<PageItem>,
+    val layers: Map<Long, Long?> = emptyMap(),
+    val removedLayers: Map<Long, Long?> = emptyMap(),
+) {
+    fun inverse() = Change(removed = added, added = removed, layers = removedLayers, removedLayers = layers)
     fun isEmpty() = removed.isEmpty() && added.isEmpty()
 }
 
@@ -253,6 +263,26 @@ class PageDocument(
         val from = change.removed.map { layerOf[it.id] }.distinct()
         val layer = if (change.removed.isNotEmpty() && from.size == 1) from[0] else activeLayer
         for (item in change.added) if (!layerOf.containsKey(item.id)) layerOf[item.id] = layer
+        layerOf.putAll(change.layers)
+    }
+
+    /**
+     * Etapa 29b: pasa [items] a la capa [layer] (null = Principal) como un solo paso de deshacer.
+     * Son los mismos elementos (mismos ids): solo cambia su capa. Devuelve cuántos se movieron.
+     */
+    fun moveToLayer(items: List<PageItem>, layer: Long?): Int {
+        val present = list.mapTo(HashSet()) { it.id }
+        val moving = items.filter { it.id in present && layerOf[it.id] != layer }
+        if (moving.isEmpty()) return 0
+        commit(
+            Change(
+                removed = moving,
+                added = moving,
+                layers = moving.associate { it.id to layer },
+                removedLayers = moving.associate { it.id to layerOf[it.id] },
+            )
+        )
+        return moving.size
     }
 
     /** Olvida el deshacer y rehacer (p. ej. después de borrar una capa con lo que tenía). */
@@ -381,6 +411,7 @@ class PageDocument(
     }
 
     private fun apply(change: Change) {
+        layerOf.putAll(change.layers)
         if (change.removed.isNotEmpty()) {
             val ids = change.removed.mapTo(HashSet()) { it.id }
             list.removeAll { it.id in ids }

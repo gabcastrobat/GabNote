@@ -27,7 +27,7 @@ private const val LASER_FADE_OUT_MS = 400L
 
 class SelectionOverlayView(context: Context, private val viewport: Viewport) : View(context) {
 
-    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DUPLICATE, LINK, DELETE, CROP, BEAUTIFY }
+    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DUPLICATE, LINK, LAYER, DELETE, CROP, BEAUTIFY }
 
     private val density = resources.displayMetrics.density
     private val handleRadius = 11f * density
@@ -290,6 +290,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
         Target.COPY -> ToolIcon.COPY
         Target.DUPLICATE -> ToolIcon.DUPLICATE
         Target.LINK -> ToolIcon.LINK
+        Target.LAYER -> ToolIcon.MOVE_LAYER
         Target.DELETE -> ToolIcon.DELETE
         Target.CROP -> ToolIcon.CROP
         Target.BEAUTIFY -> ToolIcon.BEAUTIFY
@@ -298,6 +299,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     private var showMenu = true
     private var showCrop = false
     private var showBeautify = false
+    private var showLayer = false
 
     fun setLasso(path: Path?) {
         lasso.reset()
@@ -307,8 +309,12 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     }
 
     /** [box] en coordenadas de la hoja; null oculta la selección. */
-    fun setSelection(box: RectF?, inProgress: Matrix?, menu: Boolean, crop: Boolean = false, beautify: Boolean = false) {
+    fun setSelection(
+        box: RectF?, inProgress: Matrix?, menu: Boolean, crop: Boolean = false, beautify: Boolean = false,
+        layer: Boolean = false,
+    ) {
         showBeautify = beautify
+        showLayer = layer
         selectionBox = box?.let { RectF(it) }
         transform.reset()
         if (inProgress != null) transform.set(inProgress)
@@ -370,7 +376,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
         // Etapa 23: Copiar (al portapapeles) y Duplicar (en la misma hoja) son botones distintos.
         // El último lugar es para Recortar (fotos) o Embellecer (escritura): nunca van juntos.
         val targets = listOfNotNull(
-            Target.COPY, Target.DUPLICATE, Target.LINK, Target.DELETE,
+            Target.COPY, Target.DUPLICATE, Target.LINK, Target.LAYER.takeIf { showLayer }, Target.DELETE,
             Target.CROP.takeIf { showCrop }, Target.BEAUTIFY.takeIf { showBeautify },
         )
         val gapX = 8f * density

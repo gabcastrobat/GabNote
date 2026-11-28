@@ -201,6 +201,30 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         saveLayer(other, order = a)
     }
 
+    /** Etapa 29b: lo elegido con el lazo para "Mover a capa" (abre la lista de capas). */
+    var movingToLayer by mutableStateOf<List<com.gabi.gabnote.canvas.PageItem>?>(null)
+
+    /** Capas donde ya está todo lo elegido (para marcarlas en la lista). */
+    fun layersOfMoving(): Set<Long?> {
+        val doc = document ?: return emptySet()
+        val known = layers.mapTo(HashSet()) { it.key }
+        return movingToLayer.orEmpty().mapTo(HashSet()) { item -> doc.layerKey(item).takeIf { it in known } }
+    }
+
+    /** Pasa lo elegido a la capa [info]: un solo paso de deshacer. */
+    fun moveToLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        val items = movingToLayer ?: return
+        movingToLayer = null
+        val doc = document ?: return
+        val n = doc.moveToLayer(items, info.key)
+        message = when {
+            n == 0 -> "Ya estaba en \"${info.name}\""
+            !info.visible -> "Movido a \"${info.name}\" (está oculta)"
+            info.locked -> "Movido a \"${info.name}\" (está bloqueada)"
+            else -> "Movido a \"${info.name}\""
+        }
+    }
+
     /** Cuántas cosas tiene la capa en la hoja actual (para el aviso de borrar). */
     fun layerItemCount(info: com.gabi.gabnote.canvas.LayerInfo): Int {
         val doc = document ?: return 0
@@ -783,6 +807,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Lo elegido en la pregunta, para cuando vuelva el selector de archivos. */
     var exportWithTapes = true
 
+    /** Etapa 29b: capas ocultas en el cuaderno (0 = no se pregunta) y si se incluyen en el PDF. */
+    var hiddenLayerCount by mutableStateOf(0)
+        private set
+    var exportHiddenLayers = false
+
+    /** 📄 Exportar: antes de preguntar, cuenta las capas ocultas. */
+    fun startExport() {
+        val nb = notebookId ?: return
+        viewModelScope.launch {
+            hiddenLayerCount = repository.hiddenLayers(nb)
+            askExport = true
+        }
+    }
+
     /** Avance de la exportación: (hoja actual, total); null si no se está exportando. */
     var exportProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
@@ -800,6 +838,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (all.isEmpty()) return
         val app = getApplication<Application>()
         val withTapes = exportWithTapes
+        val withHidden = exportHiddenLayers && hiddenLayerCount > 0
         val pdfName = pdfFileName
         // Fuentes listas en este hilo (su caché no es para varios hilos).
         TextFonts.fonts.indices.forEach { TextFonts.typeface(app, it) }
@@ -816,7 +855,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         heightPt = page.heightPt,
                         uid = page.uid,
                         links = repository.linksOf(page.id),
-                        layers = com.gabi.gabnote.canvas.LayerInfo.of(repository.layersOf(page.id), page.uid),
+                        layers = com.gabi.gabnote.canvas.LayerInfo.of(repository.layersOf(page.id), page.uid)
+                            .map { if (withHidden) it.copy(visible = true) else it },
                         itemLayers = loaded[page.id]?.layerOf?.toMap() ?: repository.elementLayers(page.id),
                     )
                 }

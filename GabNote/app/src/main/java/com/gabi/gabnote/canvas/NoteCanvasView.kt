@@ -242,6 +242,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             committed.links = value
         }
 
+    /** Etapa 29b: "Mover a capa" del lazo, con lo seleccionado (ya sin seleccionar). */
+    var onMoveToLayer: ((items: List<PageItem>) -> Unit)? = null
+
     /** "Enlazar" del lazo: zona (en la hoja) para la que se elige un destino. */
     var onLinkZone: ((RectF) -> Unit)? = null
 
@@ -1304,7 +1307,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         // Embellecer: solo si todo lo seleccionado es escritura (sin resaltador, formas ni fotos).
         val canBeautify = selected.isNotEmpty() &&
             selected.all { it is InkItem && !it.pen.isHighlighter && !it.shape }
-        overlay.setSelection(Selection.bounds(selected), inProgress, menu && selected.isNotEmpty(), crop = canCrop, beautify = canBeautify)
+        overlay.setSelection(
+            Selection.bounds(selected), inProgress, menu && selected.isNotEmpty(), crop = canCrop, beautify = canBeautify,
+            layer = layers.size > 1,
+        )
     }
 
     fun clearSelection() {
@@ -1325,7 +1331,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val hit = overlay.hitTest(x, y)
         when (hit) {
             SelectionOverlayView.Target.NONE -> return false
-            SelectionOverlayView.Target.COPY, SelectionOverlayView.Target.DELETE,
+            SelectionOverlayView.Target.COPY, SelectionOverlayView.Target.DUPLICATE,
+            SelectionOverlayView.Target.LINK, SelectionOverlayView.Target.LAYER, SelectionOverlayView.Target.DELETE,
             SelectionOverlayView.Target.CROP, SelectionOverlayView.Target.BEAUTIFY -> {
                 // Se ejecuta al soltar; si se mantiene presionado, solo se ve su nombre.
                 pendingMenu = hit
@@ -1393,6 +1400,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                 SelectionOverlayView.Target.LINK -> Selection.bounds(selected)?.let { zone ->
                     clearSelection()
                     onLinkZone?.invoke(zone)
+                }
+                SelectionOverlayView.Target.LAYER -> selected.toList().takeIf { it.isNotEmpty() }?.let { items ->
+                    clearSelection()
+                    onMoveToLayer?.invoke(items)
                 }
                 SelectionOverlayView.Target.DELETE -> deleteSelection()
                 SelectionOverlayView.Target.CROP -> beginCrop()

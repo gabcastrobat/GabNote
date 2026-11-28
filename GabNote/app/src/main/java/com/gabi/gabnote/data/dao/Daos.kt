@@ -175,6 +175,10 @@ interface LayerDao {
 
     @Query("SELECT id FROM element WHERE layerId = :layerId")
     suspend fun elementsOf(layerId: Long): List<Long>
+
+    /** Etapa 29b: cuántas capas ocultas hay en el cuaderno (para preguntar al exportar). */
+    @Query("SELECT COUNT(*) FROM layer JOIN page ON page.id = layer.pageId WHERE page.notebookId = :notebookId AND layer.visible = 0")
+    suspend fun hiddenInNotebook(notebookId: Long): Int
 }
 
 class ElementLayerRow(val id: Long, val layerId: Long?)

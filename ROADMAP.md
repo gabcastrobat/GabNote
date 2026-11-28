@@ -27,7 +27,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **26 Plantillas propias** — Crear y guardar plantillas de hoja personalizadas a partir de una imagen o PDF.
 - [x] **27 Hoja que se alarga** — Hoja sin final fijo que crece hacia abajo mientras se escribe.
 - [x] **28 Hipervínculos** — Enlaces dentro de la hoja hacia otra hoja, otro cuaderno o una página web.
-- [ ] **29a Capas** — Varias capas por hoja que se pueden mostrar, ocultar y bloquear.
+- [x] **29a Capas** — Varias capas por hoja que se pueden mostrar, ocultar y bloquear.
 - [ ] **29b Mover entre capas** — Pasar elementos seleccionados de una capa a otra.
 - [ ] **30a Grabar audio** — Grabar audio desde el cuaderno y reproducirlo después.
 - [ ] **30b Trazos sincronizados con audio** — Al tocar un trazo, reproducir el audio desde el momento en que se escribió.

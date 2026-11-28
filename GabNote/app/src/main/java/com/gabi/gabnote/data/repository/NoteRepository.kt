@@ -488,6 +488,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     suspend fun layersOf(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity> = run { db.layerDao().forPage(pageId) }
 
+    /** Etapa 29b: capas ocultas en el cuaderno (lo pendiente de guardar ya cuenta). */
+    suspend fun hiddenLayers(notebookId: Long): Int = run { db.layerDao().hiddenInNotebook(notebookId) }
+
     /** La capa de cada elemento de la hoja (sin entrada o null = Principal). */
     suspend fun elementLayers(pageId: Long): Map<Long, Long?> = run {
         db.layerDao().elementLayers(pageId).associate { it.id to it.layerId }

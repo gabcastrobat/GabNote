@@ -135,6 +135,28 @@ interface NotebookDao {
     suspend fun delete(id: Long)
 }
 
+/** Plantillas propias (Etapa 26). */
+@Dao
+interface TemplateDao {
+    @Query("SELECT * FROM template ORDER BY createdAt, name")
+    fun observeAll(): Flow<List<com.gabi.gabnote.data.entity.TemplateEntity>>
+
+    @Query("SELECT * FROM template WHERE id = :id")
+    suspend fun get(id: String): com.gabi.gabnote.data.entity.TemplateEntity?
+
+    @Insert
+    suspend fun insertAll(rows: List<com.gabi.gabnote.data.entity.TemplateEntity>)
+
+    @Query("UPDATE template SET name = :name, updatedAt = :now WHERE id = :id")
+    suspend fun rename(id: String, name: String, now: Long)
+
+    @Query("DELETE FROM template WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT file FROM template")
+    suspend fun allFiles(): List<String>
+}
+
 /** Carpetas de la biblioteca (Etapa 24). */
 @Dao
 interface FolderDao {
@@ -447,6 +469,9 @@ interface SyncDao {
     @Query("SELECT * FROM folder WHERE uid IN (:uids)")
     suspend fun foldersByUid(uids: List<String>): List<com.gabi.gabnote.data.entity.FolderEntity>
 
+    @Query("SELECT * FROM template WHERE id IN (:ids)")
+    suspend fun templatesById(ids: List<String>): List<com.gabi.gabnote.data.entity.TemplateEntity>
+
     @Query(
         "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
             "WHERE p.uid IN (:uids)"
@@ -485,6 +510,9 @@ interface SyncDao {
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'FOLDER', uid, 'UPSERT', :now FROM folder ORDER BY id")
     suspend fun seedFolders(now: Long)
 
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TEMPLATE', id, 'UPSERT', :now FROM template ORDER BY createdAt")
+    suspend fun seedTemplates(now: Long)
+
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'NOTEBOOK', uid, 'UPSERT', :now FROM notebook ORDER BY id")
     suspend fun seedNotebooks(now: Long)
 
@@ -521,7 +549,8 @@ interface SyncDao {
     @Query(
         "SELECT (SELECT COUNT(*) FROM image_data WHERE file = :name) + " +
             "(SELECT COUNT(*) FROM tag WHERE thumbFile = :name) + " +
-            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name)"
+            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name) + " +
+            "(SELECT COUNT(*) FROM template WHERE file = :name)"
     )
     suspend fun fileReferences(name: String): Int
 
@@ -531,6 +560,9 @@ interface SyncDao {
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TAGS', thumbFile, :now FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun seedTagFiles(now: Long)
 
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TEMPLATES', file, :now FROM template")
+    suspend fun seedTemplateFiles(now: Long)
+
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'PDF', pdfFile, :now FROM notebook WHERE pdfFile IS NOT NULL")
     suspend fun seedPdfFiles(now: Long)
 
@@ -539,12 +571,14 @@ interface SyncDao {
         seedMediaFiles(now)
         seedTagFiles(now)
         seedPdfFiles(now)
+        seedTemplateFiles(now)
     }
 
     @Transaction
     suspend fun seedAll(now: Long) {
         // Las carpetas primero: un cuaderno que llega a otro dispositivo espera a su carpeta.
         seedFolders(now)
+        seedTemplates(now)
         seedNotebooks(now)
         seedPages(now)
         seedElements(now)

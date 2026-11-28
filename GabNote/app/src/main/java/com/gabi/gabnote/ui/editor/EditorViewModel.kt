@@ -45,6 +45,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.collectLatest
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -106,6 +110,79 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
+
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    /** Lo que guarda la hoja actual: un formato de siempre o "img:<id>". */
+    val currentTemplateId: String get() = currentPage?.templateId ?: PageTemplate.BLANK.id
+
+    val templates: StateFlow<List<com.gabi.gabnote.data.entity.TemplateEntity>> =
+        repository.observeTemplates().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** La plantilla propia de la hoja actual (null si es un formato de siempre o se borró). */
+    fun customTemplateOf(templateId: String?, list: List<com.gabi.gabnote.data.entity.TemplateEntity>) =
+        com.gabi.gabnote.data.entity.TemplateEntity.idOf(templateId)?.let { id -> list.firstOrNull { it.id == id } }
+
+    /** Imagen de la plantilla propia de la hoja actual (null: no tiene, o todavía no bajó). */
+    var templateBitmap by mutableStateOf<android.graphics.Bitmap?>(null)
+        private set
+
+    private var templateFilesVersion by mutableIntStateOf(0)
+    private val templateArrived: (com.gabi.gabnote.sync.FileKind, String) -> Unit = { kind, _ ->
+        if (kind == com.gabi.gabnote.sync.FileKind.TEMPLATES) templateFilesVersion++
+    }
+
+    init {
+        com.gabi.gabnote.sync.FileFetcher.addListener(templateArrived)
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                androidx.compose.runtime.snapshotFlow { currentPage?.takeIf { it.pdfPage == null }?.templateId to templateFilesVersion },
+                templates,
+            ) { (templateId, _), list -> customTemplateOf(templateId, list) to templateFilesVersion }
+                .collectLatest { (t, _) ->
+                    if (t == null) {
+                        templateBitmap = null
+                        return@collectLatest
+                    }
+                    val app = getApplication<Application>()
+                    val bmp = withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.TemplateFiles.load(app, t.file, maxSide = 2048) }
+                    // Todavía no bajó de la nube: se pide y se redibuja al llegar.
+                    if (bmp == null) com.gabi.gabnote.sync.FileFetcher.need(app, com.gabi.gabnote.sync.FileKind.TEMPLATES, t.file)
+                    templateBitmap = bmp
+                }
+        }
+    }
+
+    /** Se está importando una plantilla. */
+    var importingTemplate by mutableStateOf(false)
+        private set
+
+    /** Importa una imagen o un PDF como plantilla(s) y la(s) pone en la hoja actual (la primera). */
+    fun importTemplates(uri: Uri) {
+        if (importingTemplate) return
+        importingTemplate = true
+        viewModelScope.launch {
+            try {
+                when (val r = withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.TemplateFiles.import(getApplication(), uri) }) {
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Failed -> message = r.message
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Ok -> {
+                        val rows = repository.addTemplates(r.templates)
+                        rows.firstOrNull()?.let { setTemplate(it.templateId) }
+                        message = if (rows.size == 1) "Plantilla \"${rows[0].name}\" lista" else "${rows.size} plantillas listas (una por página)"
+                    }
+                }
+            } finally {
+                importingTemplate = false
+            }
+        }
+    }
+
+    fun renameTemplate(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) repository.renameTemplate(id, clean)
+    }
+
+    fun deleteTemplate(id: String) = repository.deleteTemplate(id)
 
     /**
      * Hojas ya cargadas, para volver rápido y conservar su deshacer/rehacer.
@@ -247,7 +324,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         viewModelScope.launch {
             try {
-                val page = repository.addPage(id, currentTemplate)
+                val page = repository.addPage(id, currentTemplateId)
                 pages = pages + page
                 showPage(pages.lastIndex)
             } finally {
@@ -308,7 +385,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Hoja nueva en el lugar [index], con el formato de la hoja que está abierta. */
     fun insertPageAt(index: Int) {
-        val template = currentTemplate
+        val template = currentTemplateId
         pageAction { nb -> repository.insertPage(nb, index, template) }
     }
 
@@ -393,11 +470,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!busy && pageIndex > 0) showPage(pageIndex - 1)
     }
 
-    fun setTemplate(template: PageTemplate) {
+    fun setTemplate(template: PageTemplate) = setTemplate(template.id)
+
+    /** Formato de siempre o plantilla propia ("img:<id>", Etapa 26) para la hoja actual. */
+    fun setTemplate(templateId: String) {
         val id = notebookId ?: return
         val page = currentPage ?: return
-        repository.setTemplate(id, page.id, template)
-        pages = pages.toMutableList().also { it[pageIndex] = page.copy(templateId = template.id) }
+        repository.setTemplate(id, page.id, templateId)
+        pages = pages.toMutableList().also { it[pageIndex] = page.copy(templateId = templateId) }
     }
 
     private fun showPage(index: Int) {
@@ -489,10 +569,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         exportProgress = 0 to all.size
         viewModelScope.launch {
             try {
+                val templateFiles = templates.value.associate { it.id to it.file }
                 val exportPages = all.map { page ->
                     // Lo que está abierto se toma de memoria (ya guardado o por guardarse).
                     val items = loaded[page.id]?.items?.toList() ?: loadItems(page.id)
-                    PdfExporter.Page(items, PageTemplate.fromId(page.templateId), page.pdfPage)
+                    PdfExporter.Page(
+                        items, PageTemplate.fromId(page.templateId), page.pdfPage,
+                        templateFile = com.gabi.gabnote.data.entity.TemplateEntity.idOf(page.templateId)?.let(templateFiles::get),
+                    )
                 }
                 withContext(Dispatchers.IO) {
                     val out = app.contentResolver.openOutputStream(uri, "wt")

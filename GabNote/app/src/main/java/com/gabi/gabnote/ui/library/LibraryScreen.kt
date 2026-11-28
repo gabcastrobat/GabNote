@@ -262,12 +262,16 @@ fun LibraryScreen(
     }
 
     if (creating) {
+        val templates by vm.templates.collectAsState()
         CreateDialog(
             defaultTitle = "Cuaderno ${(notebooks?.size ?: 0) + 1}",
+            templates = templates,
+            importing = vm.importingTemplate,
+            onImport = vm::importTemplates,
             onDismiss = { creating = false },
-            onCreate = { title, template ->
+            onCreate = { title, templateId ->
                 creating = false
-                vm.create(title, template, onOpen)
+                vm.create(title, templateId, onOpen)
             },
         )
     }
@@ -514,9 +518,21 @@ private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
 }
 
 @Composable
-private fun CreateDialog(defaultTitle: String, onDismiss: () -> Unit, onCreate: (String, PageTemplate) -> Unit) {
+private fun CreateDialog(
+    defaultTitle: String,
+    /** Etapa 26: plantillas propias (también se pueden importar aquí). */
+    templates: List<com.gabi.gabnote.data.entity.TemplateEntity>,
+    importing: Boolean,
+    onImport: (android.net.Uri, (com.gabi.gabnote.data.entity.TemplateEntity) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+    onCreate: (String, String) -> Unit,
+) {
     var title by remember { mutableStateOf(defaultTitle) }
-    var template by remember { mutableStateOf(PageTemplate.LINED) }
+    // Lo que guardarán las hojas: un formato de siempre o "img:<id>".
+    var templateId by remember { mutableStateOf(PageTemplate.LINED.id) }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri) { templateId = it.templateId }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nuevo cuaderno") },
@@ -536,14 +552,45 @@ private fun CreateDialog(defaultTitle: String, onDismiss: () -> Unit, onCreate: 
                 for (row in PageTemplate.entries.chunked(3)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (t in row) {
-                            TemplateOption(t, selected = t == template, onClick = { template = t })
+                            TemplateOption(t, selected = t.id == templateId, onClick = { templateId = t.id })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                // Etapa 26: plantillas propias.
+                Text("Mis plantillas", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lazyItems(templates, key = { it.id }) { t ->
+                        TemplateOptionCustom(t, selected = t.templateId == templateId) { templateId = t.templateId }
+                    }
+                    item {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !importing) {
+                                    runCatching { import.launch(TemplateMimeTypes) }
+                                }
+                                .padding(4.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 64.dp, height = 84.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.5.dp, Color(0xFFC5CAD6), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (importing) CircularProgressIndicator(color = Accent, modifier = Modifier.size(24.dp))
+                                else Text("📥", fontSize = 24.sp)
+                            }
+                            Text("Importar", fontSize = 12.sp, color = Ink, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(title, template) }) { Text("Crear") } },
+        confirmButton = { TextButton(onClick = { onCreate(title, templateId) }) { Text("Crear") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

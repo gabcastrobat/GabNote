@@ -33,6 +33,14 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** Etapa 26: imagen de la plantilla propia de la hoja (encima del papel, debajo de todo lo demás). */
+    var templateImage: android.graphics.Bitmap? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            invalidate()
+        }
+
     var document: PageDocument? = null
         set(value) {
             field = value
@@ -220,6 +228,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.drawRect(pageScreenRect, paperPaint)
         drawPdf(canvas, base, sharp = frozen == null)
         templateRenderer.draw(canvas, template, base, width, height)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, base) }
         val doc = document
         if (doc != null) {
             combined.set(selectionTransform)
@@ -313,6 +322,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.drawColor(Color.WHITE)
         drawPdf(canvas, lens.pageToWindow, sharp = false)
         templateRenderer.draw(canvas, template, lens.pageToWindow, width, height)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, lens.pageToWindow) }
         if (doc != null) drawPage(canvas, doc, lens.pageToWindow)
         canvas.restore()
         canvas.drawRoundRect(w, radius, radius, lensBorder)

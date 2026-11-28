@@ -30,6 +30,31 @@ data class NotebookEntity(
     @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
 )
 
+/**
+ * Plantilla propia (Etapa 26): una imagen (o una página de un PDF ya convertida a imagen) en
+ * filesDir/templates. [id] es un UUID: es lo que guarda page.templateId como "img:<id>" y lo que
+ * conoce la nube. [width]/[height] en píxeles de la imagen.
+ */
+@Entity(tableName = "template")
+data class TemplateEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val file: String,
+    val width: Int,
+    val height: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+) {
+    val templateId: String get() = "$PREFIX$id"
+
+    companion object {
+        const val PREFIX = "img:"
+
+        /** "img:<id>" → <id>; null si es un formato de los de siempre. */
+        fun idOf(templateId: String?): String? = templateId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
+    }
+}
+
 /** Carpeta de la biblioteca (Etapa 24): un solo nivel, con nombre y color. */
 @Entity(tableName = "folder", indices = [Index(value = ["uid"], unique = true)])
 data class FolderEntity(
@@ -257,7 +282,7 @@ data class TextDataEntity(
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE }
 
 enum class SyncOp { UPSERT, DELETE }
 

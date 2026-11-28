@@ -80,6 +80,10 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
                     SyncKind.ELEMENT -> apply.element(uid)?.let { restore.rekeyElement(it.id); revived++ }
                     SyncKind.TAG -> apply.tag(uid)?.let { restore.rekeyTag(it.id); revived++ }
                     SyncKind.FOLDER -> apply.folder(uid)?.let { restore.rekeyFolder(it.id); revived++ }
+                    SyncKind.TEMPLATE -> apply.template(uid)?.let {
+                        restore.rekeyTemplate(it.id, com.gabi.gabnote.data.entity.newUid())
+                        revived++
+                    }
                 }
                 // El uid viejo queda como lápida: si algo suyo llega tarde, se descarta.
                 oldUids += TombstoneEntity(uid, kind, now)
@@ -99,6 +103,7 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
             for (chunk in changed.filterValues { it == SyncKind.NOTEBOOK }.keys.chunked(CHUNK)) restore.touchNotebooks(chunk, now)
             for (chunk in changed.filterValues { it == SyncKind.PAGE }.keys.chunked(CHUNK)) restore.touchPages(chunk, now)
             for (chunk in changed.filterValues { it == SyncKind.FOLDER }.keys.chunked(CHUNK)) restore.touchFolders(chunk, now)
+            for (chunk in changed.filterValues { it == SyncKind.TEMPLATE }.keys.chunked(CHUNK)) restore.touchTemplates(chunk, now)
 
             // 4) Todo lo del backup se vuelve a subir (con sus archivos) y el cursor salta al final.
             sync.seedAll(now)

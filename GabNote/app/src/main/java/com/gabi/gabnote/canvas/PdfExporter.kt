@@ -37,7 +37,13 @@ object HighlighterBlend {
 class PdfExporter(private val context: Context) {
 
     /** Una hoja para exportar. [pdfPage]: su página del PDF original, o null (hoja en blanco). */
-    class Page(val items: List<PageItem>, val template: PageTemplate, val pdfPage: Int?)
+    class Page(
+        val items: List<PageItem>,
+        val template: PageTemplate,
+        val pdfPage: Int?,
+        /** Etapa 26: imagen de su plantilla propia (en filesDir/templates), o null. */
+        val templateFile: String? = null,
+    )
 
     private val templates = TemplateRenderer()
     private val raster = PageRaster(context, imageMaxSide = 2048)
@@ -111,6 +117,12 @@ class PdfExporter(private val context: Context) {
             }
             val canvas = Canvas(bmp)
             templates.draw(canvas, page.template, m, bw, bh)
+            if (page.templateFile != null && pdfIndex == null) {
+                com.gabi.gabnote.data.media.TemplateFiles.load(context, page.templateFile, maxSide = maxOf(bw, bh))?.let {
+                    templates.drawImage(canvas, it, m)
+                    it.recycle()
+                }
+            }
             // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
             raster.drawItems(canvas, items.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
 

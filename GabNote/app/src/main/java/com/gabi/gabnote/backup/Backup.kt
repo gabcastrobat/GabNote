@@ -46,7 +46,7 @@ object Backup {
     private const val DB_NAME = "gabnote.db"
     private const val MANIFEST = "manifest.json"
     private const val DB_ENTRY = "db/$DB_NAME"
-    private val FOLDERS = listOf("media", "tags", "pdf", "page-thumbs")
+    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "page-thumbs")
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -159,7 +159,9 @@ object Backup {
             }
             val files = names("SELECT DISTINCT file FROM image_data").map { FileKind.MEDIA to it } +
                 names("SELECT DISTINCT thumbFile FROM tag WHERE thumbFile IS NOT NULL").map { FileKind.TAGS to it } +
-                names("SELECT DISTINCT pdfFile FROM notebook WHERE pdfFile IS NOT NULL").map { FileKind.PDF to it }
+                names("SELECT DISTINCT pdfFile FROM notebook WHERE pdfFile IS NOT NULL").map { FileKind.PDF to it } +
+                // Etapa 26 (un backup de antes no tiene la tabla).
+                runCatching { names("SELECT DISTINCT file FROM template").map { FileKind.TEMPLATES to it } }.getOrDefault(emptyList())
             SnapshotInfo(db.version, count("notebook"), count("page"), count("element"), files.filter { safeName(it.second) })
         }
 
@@ -167,12 +169,14 @@ object Backup {
         FileKind.MEDIA -> "media"
         FileKind.TAGS -> "tags"
         FileKind.PDF -> "pdf"
+        FileKind.TEMPLATES -> "templates"
     }
 
     private fun fileFor(context: Context, kind: FileKind, name: String): File = when (kind) {
         FileKind.MEDIA -> File(MediaFiles.mediaDir(context), name)
         FileKind.TAGS -> MediaFiles.tagThumb(context, name)
         FileKind.PDF -> PdfFiles.file(context, name)
+        FileKind.TEMPLATES -> File(MediaFiles.templatesDir(context), name)
     }
 
     // ---- Restaurar: paso 1, preparar --------------------------------------------------------

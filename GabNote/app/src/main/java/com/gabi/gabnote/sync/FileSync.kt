@@ -85,6 +85,7 @@ class FileSync(
             FileKind.MEDIA -> MediaFiles.mediaDir(context)
             FileKind.TAGS -> MediaFiles.tagsDir(context)
             FileKind.PDF -> PdfFiles.file(context, "x").parentFile!!
+            FileKind.TEMPLATES -> MediaFiles.templatesDir(context)
         }
 
         /** Imágenes y miniaturas con cualquier red; PDF solo con WiFi. */

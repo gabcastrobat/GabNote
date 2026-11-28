@@ -130,7 +130,11 @@ class NoteRepository(private val db: GabNoteDatabase) {
     fun observeNotebooks(): Flow<List<NotebookSummary>> = db.notebookDao().observeSummaries()
 
     /** Crea el cuaderno con su primera hoja en el formato elegido. Devuelve su id. */
-    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate, folderId: Long? = null): Long = run {
+    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate, folderId: Long? = null): Long =
+        createNotebook(title, coverColor, template.id, folderId)
+
+    /** [templateId]: un formato de siempre o una plantilla propia ("img:<id>", Etapa 26). */
+    suspend fun createNotebook(title: String, coverColor: Int, templateId: String, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -142,7 +146,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 folderId = folderId,
             )
             val id = db.notebookDao().insert(notebook)
-            val page = newPage(id, 0.0, template, now)
+            val page = newPage(id, 0.0, templateId, now)
             db.pageDao().insert(page)
             recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -167,7 +171,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 folderId = folderId,
             )
             val id = db.notebookDao().insert(notebook)
-            val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK, now).copy(pdfPage = i) }
+            val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK.id, now).copy(pdfPage = i) }
             db.pageDao().insertAll(pages)
             recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
             recordUpserts(SyncKind.PAGE, pages.map { it.uid }, now)
@@ -275,7 +279,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
         // Un cuaderno nunca queda sin hojas.
         pages.ifEmpty {
             val now = System.currentTimeMillis()
-            val page = newPage(notebookId, 0.0, PageTemplate.BLANK, now)
+            val page = newPage(notebookId, 0.0, PageTemplate.BLANK.id, now)
             db.withTransaction {
                 val id = db.pageDao().insert(page)
                 recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -285,11 +289,13 @@ class NoteRepository(private val db: GabNoteDatabase) {
     }
 
     /** Hoja nueva al final del cuaderno. */
-    suspend fun addPage(notebookId: Long, template: PageTemplate): PageEntity = run {
+    suspend fun addPage(notebookId: Long, template: PageTemplate): PageEntity = addPage(notebookId, template.id)
+
+    suspend fun addPage(notebookId: Long, templateId: String): PageEntity = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val position = (db.pageDao().maxPosition(notebookId) ?: -1.0) + 1.0
-            val page = newPage(notebookId, position, template, now)
+            val page = newPage(notebookId, position, templateId, now)
             val id = db.pageDao().insert(page)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -297,10 +303,12 @@ class NoteRepository(private val db: GabNoteDatabase) {
         }
     }
 
-    fun setTemplate(notebookId: Long, pageId: Long, template: PageTemplate) = enqueue {
+    fun setTemplate(notebookId: Long, pageId: Long, template: PageTemplate) = setTemplate(notebookId, pageId, template.id)
+
+    fun setTemplate(notebookId: Long, pageId: Long, templateId: String) = enqueue {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            db.pageDao().setTemplate(pageId, template.id, now)
+            db.pageDao().setTemplate(pageId, templateId, now)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
         }
@@ -323,12 +331,15 @@ class NoteRepository(private val db: GabNoteDatabase) {
     }
 
     /** Hoja nueva en el lugar [index] (0 = primera), con el formato [template]. */
-    suspend fun insertPage(notebookId: Long, index: Int, template: PageTemplate): PageEntity = run {
+    suspend fun insertPage(notebookId: Long, index: Int, template: PageTemplate): PageEntity =
+        insertPage(notebookId, index, template.id)
+
+    suspend fun insertPage(notebookId: Long, index: Int, templateId: String): PageEntity = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val pages = db.pageDao().pagesOf(notebookId)
             val position = positionFor(pages, index.coerceIn(0, pages.size), now)
-            val page = newPage(notebookId, position, template, now)
+            val page = newPage(notebookId, position, templateId, now)
             val id = db.pageDao().insert(page)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -423,15 +434,54 @@ class NoteRepository(private val db: GabNoteDatabase) {
             true
         }
 
-    private fun newPage(notebookId: Long, position: Double, template: PageTemplate, now: Long) =
+    private fun newPage(notebookId: Long, position: Double, templateId: String, now: Long) =
         PageEntity(
             notebookId = notebookId,
             position = position,
             widthPt = PageSize.WIDTH,
             heightPt = PageSize.HEIGHT,
-            templateId = template.id,
+            templateId = templateId,
             updatedAt = now,
         )
+
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    fun observeTemplates(): Flow<List<com.gabi.gabnote.data.entity.TemplateEntity>> = db.templateDao().observeAll()
+
+    suspend fun template(id: String): com.gabi.gabnote.data.entity.TemplateEntity? = run { db.templateDao().get(id) }
+
+    /** Guarda las plantillas recién importadas (sus imágenes ya están en filesDir/templates). */
+    suspend fun addTemplates(imported: List<com.gabi.gabnote.data.media.TemplateFiles.Imported>): List<com.gabi.gabnote.data.entity.TemplateEntity> = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rows = imported.mapIndexed { i, t ->
+                com.gabi.gabnote.data.entity.TemplateEntity(
+                    id = com.gabi.gabnote.data.entity.newUid(), name = t.name, file = t.file, width = t.width,
+                    height = t.height, createdAt = now + i, updatedAt = now,
+                )
+            }
+            db.templateDao().insertAll(rows)
+            recordUpserts(SyncKind.TEMPLATE, rows.map { it.id }, now)
+            recordFiles(FileKind.TEMPLATES, rows.map { it.file }, now)
+            rows
+        }
+    }
+
+    fun renameTemplate(id: String, name: String) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.templateDao().rename(id, name, now)
+            recordUpserts(SyncKind.TEMPLATE, listOf(id), now)
+        }
+    }
+
+    /** Borra la plantilla; las hojas que la usaban se ven en blanco. Su imagen se limpia después. */
+    fun deleteTemplate(id: String) = enqueue {
+        db.withTransaction {
+            db.templateDao().delete(id)
+            recordDeletes(SyncKind.TEMPLATE, listOf(id), System.currentTimeMillis())
+        }
+    }
 
     // ---- Trazos -----------------------------------------------------------------------------
 
@@ -578,6 +628,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
         val cutoff = System.currentTimeMillis() - MIN_FILE_AGE_MS
         MediaFiles.cleanUp(context, images + pending, thumbs + pending, cutoff)
         PdfFiles.cleanUp(context, db.notebookDao().allPdfFiles().toSet() + pending, cutoff)
+        MediaFiles.cleanDir(MediaFiles.templatesDir(context), db.templateDao().allFiles().toSet() + pending, cutoff)
     }
 
     companion object {

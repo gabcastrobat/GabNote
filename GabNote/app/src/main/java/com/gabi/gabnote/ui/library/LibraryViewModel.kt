@@ -172,15 +172,43 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFavorite(id: Long, favorite: Boolean) = repository.setFavorite(id, favorite)
 
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    val templates: StateFlow<List<com.gabi.gabnote.data.entity.TemplateEntity>> =
+        repository.observeTemplates().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    var importingTemplate by mutableStateOf(false)
+        private set
+    var templateError by mutableStateOf<String?>(null)
+
+    /** Importa una imagen o un PDF como plantilla(s); avisa la primera para elegirla. */
+    fun importTemplates(uri: Uri, then: (com.gabi.gabnote.data.entity.TemplateEntity) -> Unit) {
+        if (importingTemplate) return
+        importingTemplate = true
+        viewModelScope.launch {
+            try {
+                when (val r = withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.TemplateFiles.import(getApplication(), uri) }) {
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Failed -> templateError = r.message
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Ok -> repository.addTemplates(r.templates).firstOrNull()?.let(then)
+                }
+            } finally {
+                importingTemplate = false
+            }
+        }
+    }
+
     /** Crea el cuaderno (en la carpeta abierta) y avisa su id para abrirlo. */
-    fun create(title: String, template: PageTemplate, onCreated: (Long) -> Unit) {
+    fun create(title: String, template: PageTemplate, onCreated: (Long) -> Unit) = create(title, template.id, onCreated)
+
+    /** [templateId]: formato de siempre o plantilla propia ("img:<id>"): la usan todas sus hojas. */
+    fun create(title: String, templateId: String, onCreated: (Long) -> Unit) {
         val count = notebooks.value?.size ?: 0
         val folder = openFolder
         viewModelScope.launch {
             val id = repository.createNotebook(
                 title = title.trim().ifEmpty { "Cuaderno ${count + 1}" },
                 coverColor = CoverColors[count % CoverColors.size],
-                template = template,
+                templateId = templateId,
                 folderId = folder,
             )
             onCreated(id)

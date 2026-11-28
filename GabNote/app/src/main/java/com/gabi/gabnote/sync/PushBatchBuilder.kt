@@ -26,6 +26,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
 
         val notebooks = dao.notebooksByUid(uids(upserts[SyncKind.NOTEBOOK])).associateBy { it.notebook.uid }
         val folders = dao.foldersByUid(uids(upserts[SyncKind.FOLDER])).associateBy { it.uid }
+        val templates = dao.templatesById(uids(upserts[SyncKind.TEMPLATE])).associateBy { it.id }
         val pages = dao.pagesByUid(uids(upserts[SyncKind.PAGE])).associateBy { it.page.uid }
         val elements = dao.elementsByUid(uids(upserts[SyncKind.ELEMENT])).associateBy { it.element.uid }
         val tags = dao.tagsByUid(uids(upserts[SyncKind.TAG])).associateBy { it.tag.uid }
@@ -39,6 +40,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
 
         val nbOut = mutableListOf<NotebookDto>()
         val fdOut = mutableListOf<FolderDto>()
+        val tpOut = mutableListOf<TemplateDto>()
         val pgOut = mutableListOf<PageDto>()
         val elOut = mutableListOf<ElementDto>()
         val tgOut = mutableListOf<TagDto>()
@@ -63,6 +65,9 @@ class PushBatchBuilder(private val dao: SyncDao) {
                     }
                     SyncKind.FOLDER -> folders[row.uid]?.let {
                         fdOut += FolderDto(it.uid, it.name, it.color, it.sortOrder, it.createdAt, it.updatedAt)
+                    }
+                    SyncKind.TEMPLATE -> templates[row.uid]?.let {
+                        tpOut += TemplateDto(it.id, it.name, it.file, it.width, it.height, it.createdAt, it.updatedAt)
                     }
                     SyncKind.PAGE -> pages[row.uid]?.let { r ->
                         val p = r.page
@@ -125,12 +130,13 @@ class PushBatchBuilder(private val dao: SyncDao) {
                 // No cabe: deshacer lo que se acaba de agregar de esta fila y cortar aquí.
                 removeLast(row, nbOut, pgOut, elOut, tgOut, delOut, notebooks, pages, elements, tags, tombstones)
                 if (row.op == SyncOp.UPSERT && row.kind == SyncKind.FOLDER && row.uid in folders) fdOut.removeAt(fdOut.lastIndex)
+                if (row.op == SyncOp.UPSERT && row.kind == SyncKind.TEMPLATE && row.uid in templates) tpOut.removeAt(tpOut.lastIndex)
                 break
             }
             bytes += size
             ids += row.id
         }
-        return Built(PushBatch(nbOut, pgOut, elOut, tgOut, delOut, fdOut), ids)
+        return Built(PushBatch(nbOut, pgOut, elOut, tgOut, delOut, fdOut, tpOut), ids)
     }
 
     private fun removeLast(
@@ -146,7 +152,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
             row.kind == SyncKind.PAGE -> if (row.uid in pages) pg.removeAt(pg.lastIndex)
             row.kind == SyncKind.ELEMENT -> if (row.uid in elements) el.removeAt(el.lastIndex)
             row.kind == SyncKind.TAG -> if (row.uid in tags) tg.removeAt(tg.lastIndex)
-            row.kind == SyncKind.FOLDER -> Unit // lo quita build()
+            row.kind == SyncKind.FOLDER || row.kind == SyncKind.TEMPLATE -> Unit // lo quita build()
         }
     }
 

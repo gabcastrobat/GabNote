@@ -40,12 +40,16 @@ class RemoteChanges {
     /** Etapa 24: se borró una carpeta (la biblioteca se actualiza sola con Room). */
     var foldersChanged = false
 
-    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged
+    /** Etapa 26: llegó, cambió o se borró una plantilla (la hoja abierta puede necesitar redibujarse). */
+    var templatesChanged = false
+
+    fun isEmpty() = notebooks.isEmpty() && deletedNotebooks.isEmpty() && added.isEmpty() && removed.isEmpty() && !foldersChanged && !templatesChanged
 
     fun merge(other: RemoteChanges) {
         notebooks += other.notebooks
         deletedNotebooks += other.deletedNotebooks
         foldersChanged = foldersChanged || other.foldersChanged
+        templatesChanged = templatesChanged || other.templatesChanged
         other.added.forEach { (k, v) -> added.getOrPut(k) { HashSet() } += v }
         other.removed.forEach { (k, v) -> removed.getOrPut(k) { HashSet() } += v }
     }
@@ -111,6 +115,7 @@ class SyncApplier(
                 val finished = when (row.kind) {
                     "DELETE" -> applyDelete(body, changes)
                     "FOLDER" -> applyFolder(body)
+                    "TEMPLATE" -> applyTemplate(body, changes)
                     "NOTEBOOK" -> applyNotebook(body, changes)
                     "PAGE" -> applyPage(body, changes)
                     "ELEMENT" -> applyElement(body, changes)
@@ -153,6 +158,11 @@ class SyncApplier(
             }
             "TAG" -> dao.tag(uid)?.let { dao.deleteTag(it.id) }
             // Etapa 24: los cuadernos de una carpeta borrada quedan en la raíz.
+            // Etapa 26: las hojas que la usaban se ven en blanco.
+            "TEMPLATE" -> dao.template(uid)?.let {
+                dao.deleteTemplate(it.id)
+                changes.templatesChanged = true
+            }
             "FOLDER" -> dao.folder(uid)?.let { f ->
                 dao.clearFolder(f.id)
                 dao.deleteFolder(f.id)
@@ -168,6 +178,27 @@ class SyncApplier(
         dao.deleteTape(id)
         dao.deleteText(id)
         dao.deleteElement(id)
+    }
+
+    /** Plantilla (Etapa 26): gana el updated_at más reciente. Su imagen baja cuando se necesita. */
+    private suspend fun applyTemplate(b: JsonObject, changes: RemoteChanges): Boolean {
+        val t = json.decodeFromJsonElement(TemplateDto.serializer(), b)
+        if (dao.tombstonedCount(listOf(t.uid)) > 0) return true
+        val local = dao.template(t.uid)
+        if (local == null) {
+            dao.insertTemplate(
+                com.gabi.gabnote.data.entity.TemplateEntity(t.uid, t.name, t.file, t.width, t.height, t.createdAt, t.updatedAt)
+            )
+            changes.templatesChanged = true
+            return true
+        }
+        val localPending = dao.pendingUpsert(SyncKind.TEMPLATE.name, t.uid) > 0
+        if (localPending && local.updatedAt >= t.updatedAt) return true
+        if (local.name != t.name || local.file != t.file) {
+            dao.updateTemplate(local.id, t.name, t.file, t.width, t.height, t.updatedAt)
+            changes.templatesChanged = true
+        }
+        return true
     }
 
     /** Carpeta (Etapa 24): como un cuaderno, gana el updated_at más reciente. */

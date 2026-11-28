@@ -47,6 +47,9 @@ interface SyncApplyDao {
     @Query("SELECT * FROM folder WHERE uid = :uid")
     suspend fun folder(uid: String): com.gabi.gabnote.data.entity.FolderEntity?
 
+    @Query("SELECT * FROM template WHERE id = :id")
+    suspend fun template(id: String): com.gabi.gabnote.data.entity.TemplateEntity?
+
     @Query("SELECT * FROM page WHERE uid = :uid")
     suspend fun page(uid: String): PageEntity?
 
@@ -93,6 +96,20 @@ interface SyncApplyDao {
 
     @Query("DELETE FROM folder WHERE id = :id")
     suspend fun deleteFolder(id: Long)
+
+    // ---- Plantillas (Etapa 26) -----------------------------------------------------------------
+
+    @Insert
+    suspend fun insertTemplate(row: com.gabi.gabnote.data.entity.TemplateEntity)
+
+    @Query(
+        "UPDATE template SET name = :name, file = :file, width = :width, height = :height, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateTemplate(id: String, name: String, file: String, width: Int, height: Int, updatedAt: Long)
+
+    @Query("DELETE FROM template WHERE id = :id")
+    suspend fun deleteTemplate(id: String)
 
     /** Sus cuadernos pasan a la raíz (sin subirlo: en la nube ya apuntan a una carpeta borrada). */
     @Query("UPDATE notebook SET folderId = NULL WHERE folderId = :folderId")

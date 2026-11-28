@@ -44,6 +44,22 @@ interface RestoreDao {
     @Query("UPDATE folder SET uid = $SQL_UUID WHERE id = :id")
     suspend fun rekeyFolder(id: Long)
 
+    /** Plantilla con id nuevo; sus hojas la siguen usando (Etapa 26). */
+    @androidx.room.Transaction
+    suspend fun rekeyTemplate(old: String, new: String) {
+        renameTemplateId(old, new)
+        repointPages("img:$old", "img:$new")
+    }
+
+    @Query("UPDATE template SET id = :new WHERE id = :old")
+    suspend fun renameTemplateId(old: String, new: String)
+
+    @Query("UPDATE page SET templateId = :new WHERE templateId = :old")
+    suspend fun repointPages(old: String, new: String)
+
+    @Query("UPDATE template SET updatedAt = :now WHERE id IN (:ids) AND updatedAt < :now")
+    suspend fun touchTemplates(ids: List<String>, now: Long)
+
     @Query("UPDATE folder SET updatedAt = :now WHERE uid IN (:uids) AND updatedAt < :now")
     suspend fun touchFolders(uids: List<String>, now: Long)
 
@@ -60,7 +76,8 @@ interface RestoreDao {
     @Query(
         "SELECT uid FROM notebook WHERE uid IN (:uids) UNION SELECT uid FROM page WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM element WHERE uid IN (:uids) UNION SELECT uid FROM tag WHERE uid IN (:uids) " +
-            "UNION SELECT uid FROM folder WHERE uid IN (:uids) UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
+            "UNION SELECT uid FROM folder WHERE uid IN (:uids) UNION SELECT id FROM template WHERE id IN (:uids) " +
+            "UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
     )
     suspend fun knownUids(uids: List<String>): List<String>
 }

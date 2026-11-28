@@ -32,6 +32,15 @@ try {
   const items = pull.rows[0].r.items;
   console.log('pull:', items.length, 'filas;', 'FOLDER:', items.filter(i => i.k === 'FOLDER').length,
     '; cuaderno con folder_uid:', items.some(i => i.k === 'NOTEBOOK' && i.b.folder_uid === f));
+  if ((await c.query(`select to_regclass('public.template') t`)).rows[0].t) {
+    const t = '00000000-0000-4000-8000-000000000026';
+    const pt = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({
+      templates: [{ uid: t, name: 'Plantilla', file: t + '.webp', width: 1200, height: 1697, created_at: 1, updated_at: 1 }],
+    })]);
+    console.log('push plantilla:', JSON.stringify(pt.rows[0].r), '; filas:', (await c.query('select count(*) from template')).rows[0].count);
+    const dt = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: t, kind: 'TEMPLATE', deleted_at: 2 }] })]);
+    console.log('borrar plantilla:', JSON.stringify(dt.rows[0].r), '; quedan:', (await c.query('select count(*) from template')).rows[0].count);
+  }
   const del = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: f, kind: 'FOLDER', deleted_at: 2 }] })]);
   console.log('borrar carpeta:', JSON.stringify(del.rows[0].r), '; quedan carpetas:', (await c.query('select count(*) from folder')).rows[0].count);
 } finally {

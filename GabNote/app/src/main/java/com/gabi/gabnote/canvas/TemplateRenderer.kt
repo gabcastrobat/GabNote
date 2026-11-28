@@ -120,4 +120,24 @@ class TemplateRenderer {
             top += period
         }
     }
+
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val imageRect = RectF()
+
+    /**
+     * Dibuja la imagen de una plantilla propia ajustada a la hoja sin deformarla (entera, centrada).
+     * [m] lleva de la hoja al Canvas.
+     */
+    fun drawImage(canvas: Canvas, image: android.graphics.Bitmap, m: Matrix) {
+        val s = minOf(PageSize.WIDTH / image.width, PageSize.HEIGHT / image.height)
+        val w = image.width * s
+        val h = image.height * s
+        imageRect.set((PageSize.WIDTH - w) / 2, (PageSize.HEIGHT - h) / 2, (PageSize.WIDTH + w) / 2, (PageSize.HEIGHT + h) / 2)
+        canvas.save()
+        canvas.concat(m)
+        canvas.drawBitmap(image, null, imageRect, imagePaint)
+        canvas.restore()
+    }
 }

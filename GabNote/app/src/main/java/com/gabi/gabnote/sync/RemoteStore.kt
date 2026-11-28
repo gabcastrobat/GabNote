@@ -26,7 +26,7 @@ interface RemoteStore {
 }
 
 /** Carpeta del archivo en la nube (igual que en filesDir). */
-enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf") }
+enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf"), TEMPLATES("templates") }
 
 /** Problemas al hablar con la nube. */
 sealed class RemoteException(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -53,11 +53,25 @@ data class PushBatch(
     val deletes: List<DeleteDto> = emptyList(),
     /** Etapa 24. */
     val folders: List<FolderDto> = emptyList(),
+    /** Etapa 26. */
+    val templates: List<TemplateDto> = emptyList(),
 ) {
     fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
-        deletes.isEmpty() && folders.isEmpty()
-    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size
+        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty()
+    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size + templates.size
 }
+
+/** Plantilla propia (Etapa 26). [file]: nombre de su imagen en el bucket (tipo "templates"). */
+@Serializable
+data class TemplateDto(
+    val uid: String,
+    val name: String,
+    val file: String,
+    val width: Int,
+    val height: Int,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
 
 /** Carpeta de la biblioteca (Etapa 24). */
 @Serializable

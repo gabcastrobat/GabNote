@@ -94,10 +94,13 @@ class PageThumbnails(context: Context, private val repository: NoteRepository) {
         return oneAtATime.withLock {
             memory.get(page.id)?.let { if (it.updatedAt == page.updatedAt && it.complete) return@withLock it.bitmap }
             val items = inMemory ?: repository.itemsForPage(page.id)
+            // Etapa 26: archivo de su plantilla propia (si tiene).
+            val templateFile = com.gabi.gabnote.data.entity.TemplateEntity.idOf(page.templateId)
+                ?.let { repository.template(it)?.file }
             coroutineContext.ensureActive()
             withContext(renderThread) {
                 try {
-                    val (bitmap, complete) = render(page, items, pdfFile)
+                    val (bitmap, complete) = render(page, items, pdfFile, templateFile)
                     memory.put(page.id, Entry(page.updatedAt, bitmap, complete))
                     if (complete) save(page.id, file, bitmap)
                     bitmap
@@ -134,7 +137,7 @@ class PageThumbnails(context: Context, private val repository: NoteRepository) {
 
     // ---- Hilo de las miniaturas ---------------------------------------------------------------
 
-    private fun render(page: PageEntity, items: List<PageItem>, pdfFile: String?): Pair<Bitmap, Boolean> {
+    private fun render(page: PageEntity, items: List<PageItem>, pdfFile: String?, templateFile: String?): Pair<Bitmap, Boolean> {
         val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.WHITE)
         // Hoja → miniatura.
@@ -164,6 +167,15 @@ class PageThumbnails(context: Context, private val repository: NoteRepository) {
         }
         val canvas = Canvas(bmp)
         templates.draw(canvas, PageTemplate.fromId(page.templateId), m, WIDTH, HEIGHT)
+        if (templateFile != null && pdfPage == null) {
+            val image = com.gabi.gabnote.data.media.TemplateFiles.load(app, templateFile, maxSide = maxOf(WIDTH, HEIGHT))
+            if (image == null) {
+                complete = false // la plantilla todavía no bajó a este dispositivo
+            } else {
+                templates.drawImage(canvas, image, m)
+                image.recycle()
+            }
+        }
         complete = raster.drawItems(canvas, items, m, overPdf) && complete
         return bmp to complete
     }

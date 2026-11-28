@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 canvas.rulerVisible = vm.rulerVisible
                 canvas.magnifierZoom = vm.magnifierZoom
                 canvas.template = vm.currentTemplate
+                canvas.templateImage = vm.templateBitmap
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
@@ -432,6 +434,18 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
     val total = vm.pages.size
     if (total == 0) return
     var menuOpen by remember { mutableStateOf(false) }
+    // Etapa 26: plantillas propias.
+    val templates by vm.templates.collectAsState()
+    val custom = vm.customTemplateOf(vm.currentPage?.templateId, templates)
+    var managing by remember { mutableStateOf(false) }
+    val importTemplate = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.importTemplates(uri) }
+    val launchImport = {
+        runCatching { importTemplate.launch(com.gabi.gabnote.ui.library.TemplateMimeTypes) }
+            .onFailure { vm.message = "No hay un selector de archivos disponible" }
+        Unit
+    }
     Box(modifier) {
         Pill(onClick = { menuOpen = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -441,7 +455,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = if (compact) " ▾" else "  ·  ${vm.currentTemplate.label} ▾",
+                    text = if (compact) " ▾" else "  ·  ${custom?.name ?: vm.currentTemplate.label} ▾",
                     fontSize = 14.sp,
                     color = Color(0xFF6B7180),
                 )
@@ -453,7 +467,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     text = {
                         Text(
                             text = template.label,
-                            fontWeight = if (template == vm.currentTemplate) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (custom == null && template == vm.currentTemplate) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     },
                     onClick = {
@@ -462,7 +476,38 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     },
                 )
             }
+            // Etapa 26: plantillas propias, importar y administrar.
+            if (templates.isNotEmpty()) androidx.compose.material3.HorizontalDivider()
+            for (t in templates) {
+                DropdownMenuItem(
+                    leadingIcon = { com.gabi.gabnote.ui.library.TemplateThumb(t, width = 28.dp, height = 38.dp) },
+                    text = { Text(t.name, fontWeight = if (t.id == custom?.id) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = {
+                        vm.setTemplate(t.templateId)
+                        menuOpen = false
+                    },
+                )
+            }
+            androidx.compose.material3.HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (vm.importingTemplate) "Importando…" else "📥 Importar plantilla…") },
+                enabled = !vm.importingTemplate,
+                onClick = { menuOpen = false; launchImport() },
+            )
+            if (templates.isNotEmpty()) DropdownMenuItem(
+                text = { Text("Mis plantillas…") },
+                onClick = { menuOpen = false; managing = true },
+            )
         }
+    }
+    if (managing) {
+        com.gabi.gabnote.ui.library.TemplatesDialog(
+            templates = templates,
+            onRename = vm::renameTemplate,
+            onDelete = vm::deleteTemplate,
+            onImport = { managing = false; launchImport() },
+            onDismiss = { managing = false },
+        )
     }
 }
 

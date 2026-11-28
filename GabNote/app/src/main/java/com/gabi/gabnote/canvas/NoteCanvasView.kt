@@ -146,6 +146,13 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             committed.template = value
         }
 
+    /** Etapa 26: imagen de la plantilla propia de la hoja actual, o null. */
+    var templateImage: Bitmap?
+        get() = committed.templateImage
+        set(value) {
+            committed.templateImage = value
+        }
+
     /** PDF del cuaderno; null en los cuadernos normales. */
     var pdf: PdfBackground?
         get() = committed.pdf

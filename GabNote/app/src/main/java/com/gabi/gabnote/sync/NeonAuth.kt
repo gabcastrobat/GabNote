@@ -149,7 +149,8 @@ class NeonAuth(
             "PASSWORD_TOO_SHORT" -> "La contraseña es muy corta (mínimo 8 caracteres)."
             "PASSWORD_TOO_LONG" -> "La contraseña es muy larga."
             "INVALID_EMAIL" -> "Ese correo no es válido."
-            "EMAIL_SIGN_UP_DISABLED", "SIGN_UP_DISABLED" -> "Ya no se pueden crear cuentas nuevas."
+            "EMAIL_PASSWORD_SIGN_UP_DISABLED", "EMAIL_SIGN_UP_DISABLED", "SIGN_UP_DISABLED" ->
+                "Ya no se pueden crear cuentas nuevas. Usa \"Ya tengo cuenta: entrar\"."
             else -> "No se pudo entrar (${code ?: "error desconocido"})."
         }
     }

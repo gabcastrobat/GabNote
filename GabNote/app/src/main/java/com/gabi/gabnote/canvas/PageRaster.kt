@@ -24,7 +24,6 @@ class PageRaster(private val context: Context, private val imageMaxSide: Int) {
 
     private val renderer = CanvasStrokeRenderer.create(Textures.store)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val srcRect = Rect()
     private val dstRect = RectF()
 
@@ -80,16 +79,6 @@ class PageRaster(private val context: Context, private val imageMaxSide: Int) {
         return true
     }
 
-    private fun drawText(canvas: Canvas, item: TextItem, m: Matrix) {
-        textPaint.typeface = TextFonts.typeface(context, item.font)
-        textPaint.textSize = item.size
-        textPaint.color = item.color
-        canvas.save()
-        canvas.concat(m)
-        canvas.translate(item.cx, item.cy)
-        canvas.rotate(item.rotation)
-        val fm = textPaint.fontMetrics
-        canvas.drawText(item.text, -item.w / 2, -item.h / 2 - fm.ascent, textPaint)
-        canvas.restore()
-    }
+    private fun drawText(canvas: Canvas, item: TextItem, m: Matrix) =
+        TextRender.draw(canvas, context, item, m, cached = false)
 }

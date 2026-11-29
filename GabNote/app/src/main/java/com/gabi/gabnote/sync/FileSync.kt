@@ -85,11 +85,24 @@ class FileSync(
             FileKind.MEDIA -> MediaFiles.mediaDir(context)
             FileKind.TAGS -> MediaFiles.tagsDir(context)
             FileKind.PDF -> PdfFiles.file(context, "x").parentFile!!
+            FileKind.TEMPLATES -> MediaFiles.templatesDir(context)
+            FileKind.RECORDINGS -> com.gabi.gabnote.data.media.RecordingFiles.dir(context)
         }
 
-        /** Imágenes y miniaturas con cualquier red; PDF solo con WiFi. */
+        /** Lo pesado (PDF y, desde la Etapa 30a, las grabaciones de audio) solo viaja por WiFi. */
+        private val WIFI_ONLY = setOf(FileKind.PDF, FileKind.RECORDINGS)
+
+        /**
+         * Qué sube cada trabajo: el de WiFi, los PDF y las grabaciones; el otro, todo lo demás
+         * (fotos, miniaturas de etiquetas y las imágenes de las plantillas). Cada tipo nuevo de
+         * archivo tiene que estar en uno de los dos.
+         */
+        fun uploadKinds(pdf: Boolean): List<FileKind> =
+            FileKind.entries.filter { (it in WIFI_ONLY) == pdf }
+
+        /** Imágenes y miniaturas con cualquier red; PDF y grabaciones solo con WiFi. */
         fun networkFor(kind: FileKind): NetworkType =
-            if (kind == FileKind.PDF) NetworkType.UNMETERED else NetworkType.CONNECTED
+            if (kind in WIFI_ONLY) NetworkType.UNMETERED else NetworkType.CONNECTED
     }
 }
 
@@ -171,7 +184,7 @@ class FileUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val sync = (applicationContext as GabNoteApp).sync
         if (sync.session.value == null || sync.engine.paused.value) return Result.success()
-        val kinds = if (inputData.getBoolean("pdf", false)) listOf(FileKind.PDF) else listOf(FileKind.MEDIA, FileKind.TAGS)
+        val kinds = FileSync.uploadKinds(pdf = inputData.getBoolean("pdf", false))
         return try {
             sync.files.uploadPending(kinds)
             Result.success()

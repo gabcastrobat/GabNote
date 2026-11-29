@@ -44,6 +44,18 @@ interface SyncApplyDao {
     @Query("SELECT * FROM notebook WHERE uid = :uid")
     suspend fun notebook(uid: String): NotebookEntity?
 
+    @Query("SELECT * FROM folder WHERE uid = :uid")
+    suspend fun folder(uid: String): com.gabi.gabnote.data.entity.FolderEntity?
+
+    @Query("SELECT * FROM template WHERE id = :id")
+    suspend fun template(id: String): com.gabi.gabnote.data.entity.TemplateEntity?
+
+    @Query("SELECT * FROM link WHERE uid = :uid")
+    suspend fun link(uid: String): com.gabi.gabnote.data.entity.LinkEntity?
+
+    @Query("SELECT * FROM layer WHERE uid = :uid")
+    suspend fun layer(uid: String): com.gabi.gabnote.data.entity.LayerEntity?
+
     @Query("SELECT * FROM page WHERE uid = :uid")
     suspend fun page(uid: String): PageEntity?
 
@@ -69,9 +81,79 @@ interface SyncApplyDao {
 
     @Query(
         "UPDATE notebook SET title = :title, coverColor = :coverColor, sortOrder = :sortOrder, " +
-            "pdfFile = :pdfFile, updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+            "pdfFile = :pdfFile, folderId = :folderId, favorite = :favorite, continuous = :continuous, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
     )
-    suspend fun updateNotebook(id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, updatedAt: Long)
+    suspend fun updateNotebook(
+        id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, folderId: Long?,
+        favorite: Boolean, continuous: Boolean, updatedAt: Long,
+    )
+
+    // ---- Carpetas (Etapa 24) -------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertFolder(row: com.gabi.gabnote.data.entity.FolderEntity): Long
+
+    @Query(
+        "UPDATE folder SET name = :name, color = :color, sortOrder = :sortOrder, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateFolder(id: Long, name: String, color: Int, sortOrder: Int, updatedAt: Long)
+
+    @Query("DELETE FROM folder WHERE id = :id")
+    suspend fun deleteFolder(id: Long)
+
+    // ---- Plantillas (Etapa 26) -----------------------------------------------------------------
+
+    @Insert
+    suspend fun insertTemplate(row: com.gabi.gabnote.data.entity.TemplateEntity)
+
+    @Query(
+        "UPDATE template SET name = :name, file = :file, width = :width, height = :height, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateTemplate(id: String, name: String, file: String, width: Int, height: Int, updatedAt: Long)
+
+    @Query("DELETE FROM template WHERE id = :id")
+    suspend fun deleteTemplate(id: String)
+
+    // ---- Enlaces (Etapa 28) --------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertLink(row: com.gabi.gabnote.data.entity.LinkEntity)
+
+    @Query(
+        "UPDATE link SET \"left\" = :left, top = :top, \"right\" = :right, bottom = :bottom, type = :type, " +
+            "target = :target, updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateLink(
+        id: Long, left: Float, top: Float, right: Float, bottom: Float,
+        type: com.gabi.gabnote.data.entity.LinkType, target: String, updatedAt: Long,
+    )
+
+    @Query("DELETE FROM link WHERE id = :id")
+    suspend fun deleteLink(id: Long)
+
+    // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertLayer(row: com.gabi.gabnote.data.entity.LayerEntity): Long
+
+    @Query(
+        "UPDATE layer SET name = :name, sortOrder = :sortOrder, visible = :visible, locked = :locked, " +
+            "updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateLayer(id: Long, name: String, sortOrder: Int, visible: Boolean, locked: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM layer WHERE id = :id")
+    suspend fun deleteLayer(id: Long)
+
+    @Query("SELECT id FROM element WHERE layerId = :layerId")
+    suspend fun elementIdsOfLayer(layerId: Long): List<Long>
+
+    /** Sus cuadernos pasan a la raíz (sin subirlo: en la nube ya apuntan a una carpeta borrada). */
+    @Query("UPDATE notebook SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolder(folderId: Long)
 
     @Insert
     suspend fun insertPage(row: PageEntity): Long
@@ -131,4 +213,16 @@ interface SyncApplyDao {
 
     @Query("DELETE FROM page WHERE id = :id")
     suspend fun deletePage(id: Long)
+
+    // ---- Grabaciones (Etapa 30a) ----
+
+    @Query("SELECT * FROM recording WHERE uid = :uid")
+    suspend fun recording(uid: String): com.gabi.gabnote.data.entity.RecordingEntity?
+
+    @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun insertRecording(row: com.gabi.gabnote.data.entity.RecordingEntity)
+
+    @Query("DELETE FROM recording WHERE id = :id")
+    suspend fun deleteRecording(id: Long)
 }
+

@@ -46,12 +46,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.dao.NotebookSummary
+import com.gabi.gabnote.data.entity.FolderEntity
+import com.gabi.gabnote.data.entity.TagEntity
+import androidx.compose.runtime.LaunchedEffect
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.ui.account.AccountButton
 import com.gabi.gabnote.ui.account.InitialUploadCard
@@ -64,16 +68,83 @@ private val Ink = Color(0xFF1F2330)
 private val Muted = Color(0xFF6B7180)
 private val Accent = Color(0xFF3F51B5)
 
-/** Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. */
+/** Lo que se puede hacer con un cuaderno desde la biblioteca. */
+private class NotebookActions(
+    val open: () -> Unit,
+    val rename: () -> Unit,
+    val delete: () -> Unit,
+    /** Etapa 24. */
+    val move: () -> Unit,
+    val toggleFavorite: () -> Unit,
+    /** Etapa 27. */
+    val toggleContinuous: () -> Unit = {},
+)
+
+/**
+ * Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. Desde la Etapa 24, con
+ * carpetas de un nivel, favoritos arriba de todo y orden elegible.
+ */
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}) {
+fun LibraryScreen(
+    vm: LibraryViewModel,
+    onOpen: (Long) -> Unit,
+    onAccount: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    /** Etapa 25a: abrir el cuaderno de una etiqueta, en su zona. */
+    onOpenTag: (TagEntity) -> Unit = {},
+    /** Etapa 25b: abrir una hoja encontrada por lo escrito a mano, marcando dónde está. */
+    onOpenPage: (notebookId: Long, pageId: Long, zone: android.graphics.RectF?) -> Unit = { _, _, _ -> },
+) {
     val notebooks by vm.notebooks.collectAsState()
+    val loadedFolders by vm.folders.collectAsState()
+    val folders = loadedFolders.orEmpty()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<NotebookSummary?>(null) }
     var deleting by remember { mutableStateOf<NotebookSummary?>(null) }
+    // Etapa 24: carpetas.
+    var moving by remember { mutableStateOf<NotebookSummary?>(null) }
+    var newFolder by remember { mutableStateOf(false) }
+    var moveIntoNewFolder by remember { mutableStateOf<NotebookSummary?>(null) }
+    var editingFolder by remember { mutableStateOf<FolderEntity?>(null) }
+    var deletingFolder by remember { mutableStateOf<FolderEntity?>(null) }
     // 📄 Selector de archivos de Android (ACTION_OPEN_DOCUMENT), solo PDF.
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openPdf(uri, onOpen)
+    }
+
+    val all = notebooks.orEmpty()
+    val counts = all.groupingBy { it.folderId }.eachCount()
+    val openFolder = vm.openFolder?.let { id -> folders.firstOrNull { it.id == id } }
+    // La carpeta abierta se borró (aquí o en otro dispositivo): de vuelta a la raíz.
+    LaunchedEffect(vm.openFolder, loadedFolders) {
+        if (vm.openFolder != null && loadedFolders != null && openFolder == null) vm.openFolder = null
+    }
+    androidx.activity.compose.BackHandler(enabled = vm.openFolder != null) { vm.openFolder = null }
+    // Etapa 25a: con algo escrito en la búsqueda, atrás la borra (antes que salir de la carpeta).
+    androidx.activity.compose.BackHandler(enabled = vm.query.isNotEmpty()) { vm.query = "" }
+    val allTags by vm.tags.collectAsState()
+    val results = vm.search(all, folders, allTags)
+
+    // Lo que se muestra: en la raíz, favoritos, carpetas y los cuadernos sin carpeta; dentro de
+    // una carpeta, sus cuadernos (los favoritos primero).
+    val favorites = if (openFolder == null) vm.sorted(all.filter { it.favorite }) else emptyList()
+    val shownFolders = if (openFolder == null) folders else emptyList()
+    val shownNotebooks = if (openFolder == null) vm.sorted(all.filter { !it.favorite && it.folderId == null })
+    else vm.sorted(all.filter { it.folderId == openFolder.id }).sortedBy { !it.favorite }
+    val showTitles = openFolder == null && (favorites.isNotEmpty() || shownFolders.isNotEmpty())
+
+    fun actions(nb: NotebookSummary) = NotebookActions(
+        open = { onOpen(nb.id) },
+        rename = { renaming = nb },
+        delete = { deleting = nb },
+        move = { moving = nb },
+        toggleFavorite = { vm.setFavorite(nb.id, !nb.favorite) },
+        toggleContinuous = { vm.setContinuous(nb.id, !nb.continuous) },
+    )
+    val pickPdfAction = {
+        runCatching { pickPdf.launch(arrayOf("application/pdf")) }
+            .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
+        Unit
     }
 
     // Etapa 19: en el celular, una columna con filas compactas.
@@ -85,46 +156,86 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             .statusBarsPadding(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Cuadernos",
-                fontSize = if (compact) 24.sp else 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-                modifier = Modifier.weight(1f).padding(
-                    start = if (compact) 16.dp else 32.dp, top = if (compact) 16.dp else 28.dp, bottom = 8.dp,
+            Row(
+                Modifier.weight(1f).padding(
+                    start = if (compact) 8.dp else 24.dp, top = if (compact) 12.dp else 24.dp, bottom = 8.dp,
                 ),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (openFolder != null) {
+                    TextButton(onClick = { vm.openFolder = null }) { Text("←", fontSize = 24.sp, color = Ink) }
+                }
+                Text(
+                    text = openFolder?.let { "📁 ${it.name}" } ?: "Cuadernos",
+                    fontSize = if (compact) 24.sp else 30.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = if (openFolder == null) 8.dp else 0.dp),
+                )
+            }
+            // Etapa 24: orden.
+            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort) }
             // Etapa 16: cuenta para sincronizar.
             // Etapa 18: estado de la sincronización.
-            Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
-            Box(Modifier.padding(top = 20.dp, end = 24.dp)) { AccountButton(onClick = onAccount) }
+            if (!compact) Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
+            Box(Modifier.padding(top = 20.dp)) { AccountButton(onClick = onAccount) }
+            // Etapa 21: ajustes (backup y restaurar).
+            Box(Modifier.padding(top = 20.dp, end = if (compact) 8.dp else 24.dp)) {
+                TextButton(onClick = onSettings) { Text("⚙️", fontSize = 20.sp) }
+            }
         }
+        RestoredNotice()
         InitialUploadCard()
-        if (compact) {
+        SearchBar(vm.query, onChange = { vm.query = it }, compact = compact)
+        if (results != null) {
+            val progress by vm.indexProgress.collectAsState()
+            SearchResultsList(
+                results = results,
+                compact = compact,
+                notebookActions = ::actions,
+                onOpenFolder = { id -> vm.query = ""; vm.openFolder = id },
+                onOpenTag = onOpenTag,
+                folderName = { id -> folders.firstOrNull { it.id == id }?.name },
+                handwriting = HandwritingSearchState(
+                    pages = vm.pageResults,
+                    modelReady = vm.modelReady,
+                    downloading = vm.downloadingModel,
+                    error = vm.modelError,
+                    indexed = progress.first,
+                    total = progress.second,
+                    onDownload = vm::downloadModel,
+                    onOpen = { row -> onOpenPage(row.page.notebookId, row.page.id, vm.zoneOf(row)) },
+                ),
+            )
+        } else if (compact) {
             androidx.compose.foundation.lazy.LazyColumn(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                item {
+                item(key = "actions") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactAction("+  Nuevo cuaderno", Modifier.weight(1f)) { creating = true }
-                        CompactAction(if (vm.openingPdf) "Abriendo PDF…" else "📄  Abrir PDF", Modifier.weight(1f)) {
-                            if (!vm.openingPdf) {
-                                runCatching { pickPdf.launch(arrayOf("application/pdf")) }
-                                    .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
-                            }
+                        CompactAction("+  Cuaderno", Modifier.weight(1f)) { creating = true }
+                        CompactAction(if (vm.openingPdf) "Abriendo…" else "📄  PDF", Modifier.weight(1f)) {
+                            if (!vm.openingPdf) pickPdfAction()
                         }
+                        if (openFolder == null) CompactAction("📁  Carpeta", Modifier.weight(1f)) { newFolder = true }
                     }
                 }
-                lazyItems(notebooks.orEmpty(), key = { it.id }) { notebook ->
-                    NotebookRow(
-                        notebook = notebook,
-                        onOpen = { onOpen(notebook.id) },
-                        onRename = { renaming = notebook },
-                        onDelete = { deleting = notebook },
-                    )
+                if (favorites.isNotEmpty()) {
+                    item(key = "h-fav") { SectionTitle("⭐ Favoritos") }
+                    lazyItems(favorites, key = { "fav-${it.id}" }) { NotebookRow(it, actions(it)) }
                 }
+                if (shownFolders.isNotEmpty()) {
+                    item(key = "h-folders") { SectionTitle("Carpetas") }
+                    lazyItems(shownFolders, key = { "f-${it.id}" }) { f ->
+                        FolderRow(f, counts[f.id] ?: 0, { vm.openFolder = f.id }, { editingFolder = f }, { deletingFolder = f })
+                    }
+                }
+                if (showTitles && shownNotebooks.isNotEmpty()) item(key = "h-nb") { SectionTitle("Cuadernos") }
+                lazyItems(shownNotebooks, key = { "nb-${it.id}" }) { NotebookRow(it, actions(it)) }
             }
         } else LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 180.dp),
@@ -133,31 +244,37 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item { NewNotebookCard(onClick = { creating = true }) }
-            item {
-                OpenPdfCard(busy = vm.openingPdf, onClick = {
-                    runCatching { pickPdf.launch(arrayOf("application/pdf")) }
-                        .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
-                })
+            item(key = "new") { NewNotebookCard(onClick = { creating = true }) }
+            item(key = "pdf") { OpenPdfCard(busy = vm.openingPdf, onClick = pickPdfAction) }
+            if (openFolder == null) item(key = "new-folder") { NewFolderCard(onClick = { newFolder = true }) }
+            val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope) -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+                { androidx.compose.foundation.lazy.grid.GridItemSpan(it.maxLineSpan) }
+            if (favorites.isNotEmpty()) {
+                item(key = "h-fav", span = full) { SectionTitle("⭐ Favoritos") }
+                items(favorites, key = { "fav-${it.id}" }) { NotebookCard(it, actions(it)) }
             }
-            items(notebooks.orEmpty(), key = { it.id }) { notebook ->
-                NotebookCard(
-                    notebook = notebook,
-                    onOpen = { onOpen(notebook.id) },
-                    onRename = { renaming = notebook },
-                    onDelete = { deleting = notebook },
-                )
+            if (shownFolders.isNotEmpty()) {
+                item(key = "h-folders", span = full) { SectionTitle("Carpetas") }
+                items(shownFolders, key = { "f-${it.id}" }) { f ->
+                    FolderCard(f, counts[f.id] ?: 0, { vm.openFolder = f.id }, { editingFolder = f }, { deletingFolder = f })
+                }
             }
+            if (showTitles && shownNotebooks.isNotEmpty()) item(key = "h-nb", span = full) { SectionTitle("Cuadernos") }
+            items(shownNotebooks, key = { "nb-${it.id}" }) { NotebookCard(it, actions(it)) }
         }
     }
 
     if (creating) {
+        val templates by vm.templates.collectAsState()
         CreateDialog(
             defaultTitle = "Cuaderno ${(notebooks?.size ?: 0) + 1}",
+            templates = templates,
+            importing = vm.importingTemplate,
+            onImport = vm::importTemplates,
             onDismiss = { creating = false },
-            onCreate = { title, template ->
+            onCreate = { title, templateId, continuous ->
                 creating = false
-                vm.create(title, template, onOpen)
+                vm.create(title, templateId, onOpen, continuous)
             },
         )
     }
@@ -195,6 +312,100 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () ->
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
+    }
+    // ---- Etapa 24 -----------------------------------------------------------------------------
+    moving?.let { nb ->
+        MoveDialog(
+            notebookTitle = nb.title,
+            current = nb.folderId,
+            folders = folders,
+            onDismiss = { moving = null },
+            onMove = { target ->
+                vm.moveNotebook(nb.id, target)
+                moving = null
+            },
+            onNewFolder = {
+                moveIntoNewFolder = nb
+                moving = null
+                newFolder = true
+            },
+        )
+    }
+    if (newFolder) {
+        FolderDialog(
+            title = "Nueva carpeta",
+            initialName = "",
+            initialColor = CoverColors[folders.size % CoverColors.size],
+            confirm = "Crear",
+            onDismiss = { newFolder = false; moveIntoNewFolder = null },
+            onDone = { name, color ->
+                val nb = moveIntoNewFolder
+                newFolder = false
+                moveIntoNewFolder = null
+                vm.createFolder(name, color) { id -> if (nb != null) vm.moveNotebook(nb.id, id) }
+            },
+        )
+    }
+    editingFolder?.let { f ->
+        FolderDialog(
+            title = "Carpeta",
+            initialName = f.name,
+            initialColor = f.color,
+            confirm = "Guardar",
+            onDismiss = { editingFolder = null },
+            onDone = { name, color ->
+                vm.updateFolder(f.id, name, color)
+                editingFolder = null
+            },
+        )
+    }
+    deletingFolder?.let { f ->
+        DeleteFolderDialog(
+            folder = f,
+            count = counts[f.id] ?: 0,
+            onDismiss = { deletingFolder = null },
+            onDelete = { deleteNotebooks ->
+                vm.deleteFolder(f.id, deleteNotebooks)
+                deletingFolder = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun NewFolderCard(onClick: () -> Unit) {
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.75f)
+                .clip(RoundedCornerShape(14.dp))
+                .border(2.dp, Color(0xFFC5CAD6), RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("📁", fontSize = 44.sp)
+        }
+        Text("Nueva carpeta", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+/** Menú de un cuaderno: renombrar, mover, estrella y borrar. */
+@Composable
+private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActions, onDismiss: () -> Unit, continuous: Boolean = false) {
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("Renombrar") }, onClick = { onDismiss(); actions.rename() })
+        DropdownMenuItem(text = { Text("Mover a carpeta…") }, onClick = { onDismiss(); actions.move() })
+        DropdownMenuItem(
+            text = { Text(if (favorite) "☆ Quitar de favoritos" else "⭐ Agregar a favoritos") },
+            onClick = { onDismiss(); actions.toggleFavorite() },
+        )
+        // Etapa 27.
+        DropdownMenuItem(
+            text = { Text(if (continuous) "📄 Cambiar a hojas normales" else "📜 Cambiar a hoja continua") },
+            onClick = { onDismiss(); actions.toggleContinuous() },
+        )
+        DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { onDismiss(); actions.delete() })
     }
 }
 
@@ -248,12 +459,8 @@ private fun OpenPdfCard(busy: Boolean, onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotebookCard(
-    notebook: NotebookSummary,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
+    val onOpen = actions.open
     var menuOpen by remember { mutableStateOf(false) }
     Column {
         Box(
@@ -271,6 +478,8 @@ private fun NotebookCard(
                     .fillMaxHeight()
                     .background(Color.Black.copy(alpha = 0.15f)),
             )
+            // Etapa 24: favorito.
+            if (notebook.favorite) Text("⭐", fontSize = 22.sp, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
             // Etiqueta de la portada
             Box(
                 Modifier
@@ -310,22 +519,30 @@ private fun NotebookCard(
                         .clickable { menuOpen = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menuOpen = false; onRename() })
-                    DropdownMenuItem(
-                        text = { Text("Borrar", color = Color(0xFFC62828)) },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
-                }
+                NotebookMenu(menuOpen, notebook.favorite, actions, onDismiss = { menuOpen = false }, continuous = notebook.continuous)
             }
         }
     }
 }
 
 @Composable
-private fun CreateDialog(defaultTitle: String, onDismiss: () -> Unit, onCreate: (String, PageTemplate) -> Unit) {
+private fun CreateDialog(
+    defaultTitle: String,
+    /** Etapa 26: plantillas propias (también se pueden importar aquí). */
+    templates: List<com.gabi.gabnote.data.entity.TemplateEntity>,
+    importing: Boolean,
+    onImport: (android.net.Uri, (com.gabi.gabnote.data.entity.TemplateEntity) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+    onCreate: (String, String, Boolean) -> Unit,
+) {
     var title by remember { mutableStateOf(defaultTitle) }
-    var template by remember { mutableStateOf(PageTemplate.LINED) }
+    // Etapa 27: hojas normales o una hoja continua que crece.
+    var continuous by remember { mutableStateOf(false) }
+    // Lo que guardarán las hojas: un formato de siempre o "img:<id>".
+    var templateId by remember { mutableStateOf(PageTemplate.LINED.id) }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImport(uri) { templateId = it.templateId }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nuevo cuaderno") },
@@ -338,21 +555,65 @@ private fun CreateDialog(defaultTitle: String, onDismiss: () -> Unit, onCreate: 
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((value, label) in listOf(false to "📄 Hojas normales", true to "📜 Hoja continua")) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (continuous == value) Color(0xFFE6E9F7) else Color.Transparent)
+                                .border(1.5.dp, if (continuous == value) Accent else Color(0xFFC5CAD6), RoundedCornerShape(10.dp))
+                                .clickable { continuous = value }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) { Text(label, fontSize = 14.sp, color = Ink) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
                 Text("Formato de las hojas", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 // 6 formatos en dos filas de tres.
                 for (row in PageTemplate.entries.chunked(3)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (t in row) {
-                            TemplateOption(t, selected = t == template, onClick = { template = t })
+                            TemplateOption(t, selected = t.id == templateId, onClick = { templateId = t.id })
                         }
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                // Etapa 26: plantillas propias.
+                Text("Mis plantillas", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    lazyItems(templates, key = { it.id }) { t ->
+                        TemplateOptionCustom(t, selected = t.templateId == templateId) { templateId = t.templateId }
+                    }
+                    item {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !importing) {
+                                    runCatching { import.launch(TemplateMimeTypes) }
+                                }
+                                .padding(4.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 64.dp, height = 84.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.5.dp, Color(0xFFC5CAD6), RoundedCornerShape(6.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (importing) CircularProgressIndicator(color = Accent, modifier = Modifier.size(24.dp))
+                                else Text("📥", fontSize = 24.sp)
+                            }
+                            Text("Importar", fontSize = 12.sp, color = Ink, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onCreate(title, template) }) { Text("Crear") } },
+        confirmButton = { TextButton(onClick = { onCreate(title, templateId, continuous) }) { Text("Crear") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
@@ -477,12 +738,8 @@ private fun CompactAction(text: String, modifier: Modifier = Modifier, onClick: 
 /** Un cuaderno en una fila: portada chica, título, hojas y fecha. Mantener presionado: menú. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotebookRow(
-    notebook: NotebookSummary,
-    onOpen: () -> Unit,
-    onRename: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
+    val onOpen = actions.open
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         Modifier
@@ -508,7 +765,10 @@ private fun NotebookRow(
                 .weight(1f)
                 .padding(horizontal = 12.dp),
         ) {
-            Text(notebook.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (notebook.favorite) "⭐ " else "") + notebook.title,
+                color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             val pages = if (notebook.pageCount == 1) "1 hoja" else "${notebook.pageCount} hojas"
             val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(notebook.updatedAt))
             Text("$pages · $date", color = Muted, fontSize = 13.sp, maxLines = 1)
@@ -523,13 +783,244 @@ private fun NotebookRow(
                     .clickable { menuOpen = true }
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menuOpen = false; onRename() })
-                DropdownMenuItem(
-                    text = { Text("Borrar", color = Color(0xFFC62828)) },
-                    onClick = { menuOpen = false; onDelete() },
+            NotebookMenu(menuOpen, notebook.favorite, actions, onDismiss = { menuOpen = false }, continuous = notebook.continuous)
+        }
+    }
+}
+
+/** Aviso, una sola vez, de que se restauró un backup (Etapa 21). */
+@Composable
+private fun RestoredNotice() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { com.gabi.gabnote.backup.BackupPrefs(context) }
+    var at by remember { mutableStateOf(prefs.restoredAt) }
+    if (at == 0L) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { prefs.restoredAt = 0; at = 0 },
+        title = { Text("Backup restaurado") },
+        text = { Text("GabNote quedó como estaba en el backup.") },
+        confirmButton = { TextButton(onClick = { prefs.restoredAt = 0; at = 0 }) { Text("Entendido") } },
+    )
+}
+
+// ---- Búsqueda por título (Etapa 25a) ---------------------------------------------------------
+
+/** Barra de búsqueda: filtra mientras se escribe, sin botón de buscar. */
+@Composable
+private fun SearchBar(query: String, onChange: (String) -> Unit, compact: Boolean) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        singleLine = true,
+        placeholder = { Text("Buscar cuadernos, carpetas y etiquetas", color = Muted) },
+        leadingIcon = { Text("🔍", fontSize = 18.sp) },
+        trailingIcon = if (query.isEmpty()) null else {
+            { TextButton(onClick = { onChange("") }) { Text("✕", fontSize = 18.sp, color = Muted) } }
+        },
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { keyboard?.hide() }),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 12.dp else 24.dp, vertical = 4.dp),
+    )
+}
+
+/** Resultados: cuadernos, carpetas y etiquetas (en una lista, en la tablet y en el celular). */
+@Composable
+private fun SearchResultsList(
+    results: LibraryViewModel.SearchResults,
+    compact: Boolean,
+    notebookActions: (NotebookSummary) -> NotebookActions,
+    onOpenFolder: (Long) -> Unit,
+    onOpenTag: (TagEntity) -> Unit,
+    folderName: (Long) -> String?,
+    handwriting: HandwritingSearchState,
+) {
+    androidx.compose.foundation.lazy.LazyColumn(
+        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (compact) Modifier else Modifier.padding(end = 0.dp)),
+    ) {
+        if (results.isEmpty && handwriting.pages.isEmpty()) {
+            item(key = "none") {
+                Text("No hay nada con ese nombre.", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 24.dp))
+            }
+        }
+        if (results.notebooks.isNotEmpty()) {
+            item(key = "h-nb") { SectionTitle("Cuadernos") }
+            lazyItems(results.notebooks, key = { "nb-${it.id}" }) { nb ->
+                Column {
+                    NotebookRow(nb, notebookActions(nb))
+                    nb.folderId?.let(folderName)?.let { name ->
+                        Text("📁 $name", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 66.dp, top = 2.dp))
+                    }
+                }
+            }
+        }
+        if (results.folders.isNotEmpty()) {
+            item(key = "h-f") { SectionTitle("Carpetas") }
+            lazyItems(results.folders, key = { "f-${it.id}" }) { f ->
+                FolderRow(f, count = -1, onOpen = { onOpenFolder(f.id) }, onEdit = {}, onDelete = {}, menu = false)
+            }
+        }
+        if (results.tags.isNotEmpty()) {
+            item(key = "h-t") { SectionTitle("Etiquetas") }
+            lazyItems(results.tags, key = { "t-${it.tag.id}" }) { row -> TagResultRow(row) { onOpenTag(row.tag) } }
+        }
+        // ---- Etapa 25b: en lo escrito a mano ----
+        item(key = "h-hw") { HandwritingHeader(handwriting) }
+        lazyItems(handwriting.pages, key = { "p-${it.page.id}" }) { row -> PageResultRow(row) { handwriting.onOpen(row) } }
+    }
+}
+
+/** Lo de la búsqueda en lo escrito a mano (Etapa 25b). */
+private class HandwritingSearchState(
+    val pages: List<com.gabi.gabnote.data.dao.PageSearchRow>,
+    val modelReady: Boolean?,
+    val downloading: Boolean,
+    val error: String?,
+    val indexed: Int,
+    val total: Int,
+    val onDownload: () -> Unit,
+    val onOpen: (com.gabi.gabnote.data.dao.PageSearchRow) -> Unit,
+)
+
+/** Título de la sección y, si hace falta, el modelo por descargar o cuánto falta leer. */
+@Composable
+private fun HandwritingHeader(state: HandwritingSearchState) {
+    Column(Modifier.padding(top = 4.dp)) {
+        if (state.pages.isNotEmpty()) SectionTitle("✍️ En lo escrito a mano")
+        when {
+            state.modelReady == false -> Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .padding(14.dp),
+            ) {
+                Text(
+                    "Para buscar también en lo escrito a mano hace falta el reconocimiento de letra en español " +
+                        "(se descarga una sola vez; después funciona sin internet).",
+                    color = Ink, fontSize = 14.sp,
+                )
+                state.error?.let { Text(it, color = Color(0xFFC62828), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                TextButton(onClick = state.onDownload, enabled = !state.downloading) {
+                    Text(if (state.downloading) "Descargando…" else "Descargar el español", color = Accent)
+                }
+            }
+            state.modelReady == true && state.total > 0 && state.indexed < state.total -> Text(
+                "Leídas ${state.indexed} de ${state.total} hojas. Las demás se leen solas cuando GabNote " +
+                    "no está en pantalla o la tablet está cargando.",
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+/** Una hoja encontrada: miniatura, cuaderno, número de hoja y el fragmento con lo buscado en negrita. */
+@Composable
+private fun PageResultRow(row: com.gabi.gabnote.data.dao.PageSearchRow, onOpen: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumbnails = (context.applicationContext as com.gabi.gabnote.GabNoteApp).thumbnails
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.page.id, row.page.updatedAt) {
+        value = runCatching { thumbnails.get(row.page, row.pdfFile, null)?.asImageBitmap() }.getOrNull()
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 48.dp, height = 66.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFFEEF0F5))
+                .border(1.dp, Color(0xFFD3D7E0), RoundedCornerShape(4.dp)),
+        ) {
+            thumb?.let {
+                androidx.compose.foundation.Image(
+                    it, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                "${row.notebookTitle} · Hoja ${row.pageNumber}",
+                color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(snippetText(row.snippet), color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 22.sp, color = Muted)
+    }
+}
+
+/** "…la «corriente» eléctrica…" → con lo encontrado en negrita y sin las comillas. */
+private fun snippetText(snippet: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var bold = false
+        for (ch in snippet.replace('\n', ' ')) {
+            when (ch) {
+                '«' -> { pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = Ink)); bold = true }
+                '»' -> if (bold) { pop(); bold = false }
+                else -> append(ch)
+            }
+        }
+        if (bold) pop()
+    }
+
+/** Una etiqueta encontrada: su miniatura, su nombre, el cuaderno y la hoja. */
+@Composable
+private fun TagResultRow(row: com.gabi.gabnote.data.dao.TagSearchRow, onOpen: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val thumb by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, row.tag.thumbFile) {
+        value = row.tag.thumbFile?.let { name ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    android.graphics.BitmapFactory.decodeFile(com.gabi.gabnote.data.media.MediaFiles.tagThumb(context, name).path)
+                        ?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 64.dp, height = 48.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFFEEF0F5)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val image = thumb
+            if (image != null) {
+                androidx.compose.foundation.Image(
+                    image, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else Text("🏷️", fontSize = 20.sp)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(row.tag.name, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${row.notebookTitle} · Hoja ${row.pageNumber}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 22.sp, color = Muted)
     }
 }

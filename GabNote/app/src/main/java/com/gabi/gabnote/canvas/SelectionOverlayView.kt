@@ -27,7 +27,7 @@ private const val LASER_FADE_OUT_MS = 400L
 
 class SelectionOverlayView(context: Context, private val viewport: Viewport) : View(context) {
 
-    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DELETE, CROP, BEAUTIFY }
+    enum class Target { NONE, MOVE, SCALE, ROTATE, COPY, DUPLICATE, LINK, LAYER, DELETE, CROP, BEAUTIFY }
 
     private val density = resources.displayMetrics.density
     private val handleRadius = 11f * density
@@ -73,13 +73,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
 
     /** Muestra el nombre del botón [target] del menú; null lo oculta. */
     fun showTooltip(target: Target?) {
-        tooltip = when (target) {
-            Target.COPY -> ToolIcon.COPY.label to RectF(copyRect)
-            Target.DELETE -> ToolIcon.DELETE.label to RectF(deleteRect)
-            Target.CROP -> ToolIcon.CROP.label to RectF(cropRect)
-            Target.BEAUTIFY -> ToolIcon.BEAUTIFY.label to RectF(beautifyRect)
-            else -> null
-        }
+        tooltip = target?.let { t -> menuIcon(t)?.let { icon -> menuRects[t]?.let { icon.label to RectF(it) } } }
         invalidate()
     }
     private val beautifyText = Paint(menuText).apply { color = 0xFF3F51B5.toInt(); isFakeBoldText = true }
@@ -289,13 +283,23 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     private var scaleY = 0f
     private var rotateX = 0f
     private var rotateY = 0f
-    private val copyRect = RectF()
-    private val deleteRect = RectF()
-    private val cropRect = RectF()
-    private val beautifyRect = RectF()
+    /** Botones del menú de la selección, en orden, con su lugar en pantalla. */
+    private val menuRects = LinkedHashMap<Target, RectF>()
+
+    private fun menuIcon(t: Target): ToolIcon? = when (t) {
+        Target.COPY -> ToolIcon.COPY
+        Target.DUPLICATE -> ToolIcon.DUPLICATE
+        Target.LINK -> ToolIcon.LINK
+        Target.LAYER -> ToolIcon.MOVE_LAYER
+        Target.DELETE -> ToolIcon.DELETE
+        Target.CROP -> ToolIcon.CROP
+        Target.BEAUTIFY -> ToolIcon.BEAUTIFY
+        else -> null
+    }
     private var showMenu = true
     private var showCrop = false
     private var showBeautify = false
+    private var showLayer = false
 
     fun setLasso(path: Path?) {
         lasso.reset()
@@ -305,8 +309,12 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     }
 
     /** [box] en coordenadas de la hoja; null oculta la selección. */
-    fun setSelection(box: RectF?, inProgress: Matrix?, menu: Boolean, crop: Boolean = false, beautify: Boolean = false) {
+    fun setSelection(
+        box: RectF?, inProgress: Matrix?, menu: Boolean, crop: Boolean = false, beautify: Boolean = false,
+        layer: Boolean = false,
+    ) {
         showBeautify = beautify
+        showLayer = layer
         selectionBox = box?.let { RectF(it) }
         transform.reset()
         if (inProgress != null) transform.set(inProgress)
@@ -324,10 +332,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
     fun hitTest(x: Float, y: Float): Target {
         if (selectionBox == null) return Target.NONE
         updateGeometry()
-        if (showMenu && copyRect.contains(x, y)) return Target.COPY
-        if (showMenu && deleteRect.contains(x, y)) return Target.DELETE
-        if (showMenu && showCrop && cropRect.contains(x, y)) return Target.CROP
-        if (showMenu && showBeautify && beautifyRect.contains(x, y)) return Target.BEAUTIFY
+        if (showMenu) menuRects.entries.firstOrNull { it.value.contains(x, y) }?.let { return it.key }
         if (hypot(x - scaleX, y - scaleY) < touchSlop) return Target.SCALE
         if (hypot(x - rotateX, y - rotateY) < touchSlop) return Target.ROTATE
         if (Selection.inside(corners, x, y)) return Target.MOVE
@@ -368,15 +373,20 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
         val h = 40f * density
         val gap = 14f * density
         val top = if (maxY + gap + h < height) maxY + gap else (minY - gap - h - rotateOffset).coerceAtLeast(0f)
-        val buttons = 2 + (if (showCrop) 1 else 0) + (if (showBeautify) 1 else 0)
+        // Etapa 23: Copiar (al portapapeles) y Duplicar (en la misma hoja) son botones distintos.
+        // El último lugar es para Recortar (fotos) o Embellecer (escritura): nunca van juntos.
+        val targets = listOfNotNull(
+            Target.COPY, Target.DUPLICATE, Target.LINK, Target.LAYER.takeIf { showLayer }, Target.DELETE,
+            Target.CROP.takeIf { showCrop }, Target.BEAUTIFY.takeIf { showBeautify },
+        )
         val gapX = 8f * density
-        val total = buttons * w + (buttons - 1) * gapX
+        val total = targets.size * w + (targets.size - 1) * gapX
         val left = (cx - total / 2).coerceIn(0f, (width - total).coerceAtLeast(0f))
-        copyRect.set(left, top, left + w, top + h)
-        deleteRect.set(left + w + gapX, top, left + 2 * w + gapX, top + h)
-        // El tercer lugar es para Recortar (fotos) o Embellecer (escritura): nunca van juntos.
-        cropRect.set(left + 2 * (w + gapX), top, left + 3 * w + 2 * gapX, top + h)
-        beautifyRect.set(cropRect)
+        menuRects.clear()
+        targets.forEachIndexed { i, t ->
+            val l = left + i * (w + gapX)
+            menuRects[t] = RectF(l, top, l + w, top + h)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -409,10 +419,7 @@ class SelectionOverlayView(context: Context, private val viewport: Viewport) : V
         drawHandle(canvas, scaleX, scaleY)
 
         if (showMenu) {
-            drawButton(canvas, copyRect, ToolIcon.COPY.emoji, emojiText)
-            drawButton(canvas, deleteRect, ToolIcon.DELETE.emoji, emojiText)
-            if (showCrop) drawButton(canvas, cropRect, ToolIcon.CROP.emoji, emojiText)
-            if (showBeautify) drawButton(canvas, beautifyRect, ToolIcon.BEAUTIFY.emoji, emojiText)
+            for ((t, rect) in menuRects) menuIcon(t)?.let { drawButton(canvas, rect, it.emoji, emojiText) }
         }
         tooltip?.let { (text, anchor) ->
             // Nombre del botón, encima de él (mantener presionado).

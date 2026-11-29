@@ -39,6 +39,14 @@ class SyncPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getLong("lastCleanUp", 0)
         set(v) = prefs.edit().putLong("lastCleanUp", v).apply()
 
+    /**
+     * Se restauró un backup (Etapa 21): antes de la próxima subida hay que dejar la nube igual que
+     * el backup ([RestoreReconciler]). Se guarda con commit: se escribe justo al arrancar.
+     */
+    var restoreReconcile: Boolean
+        get() = prefs.getBoolean("restoreReconcile", false)
+        set(v) { prefs.edit().putBoolean("restoreReconcile", v).commit() }
+
     /** La persona pausó la subida. */
     var paused: Boolean
         get() = prefs.getBoolean("paused", false)

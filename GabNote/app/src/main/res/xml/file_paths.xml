@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Solo la carpeta temporal de la cámara se comparte con la app de cámara. -->
+<!-- Carpetas de la caché que se comparten con otras apps: la de la cámara y la de exportar. -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- Etapa 31: lo que se exporta para compartir (PDF o PNG). -->
+    <cache-path name="exports" path="exports/" />
 </paths>

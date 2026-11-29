@@ -130,7 +130,13 @@ class NoteRepository(private val db: GabNoteDatabase) {
     fun observeNotebooks(): Flow<List<NotebookSummary>> = db.notebookDao().observeSummaries()
 
     /** Crea el cuaderno con su primera hoja en el formato elegido. Devuelve su id. */
-    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate): Long = run {
+    suspend fun createNotebook(title: String, coverColor: Int, template: PageTemplate, folderId: Long? = null): Long =
+        createNotebook(title, coverColor, template.id, folderId)
+
+    /** [templateId]: un formato de siempre o una plantilla propia ("img:<id>", Etapa 26). */
+    suspend fun createNotebook(
+        title: String, coverColor: Int, templateId: String, folderId: Long? = null, continuous: Boolean = false,
+    ): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -139,9 +145,11 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 sortOrder = db.notebookDao().minSortOrder() - 1, // los nuevos, arriba
                 createdAt = now,
                 updatedAt = now,
+                folderId = folderId,
+                continuous = continuous,
             )
             val id = db.notebookDao().insert(notebook)
-            val page = newPage(id, 0.0, template, now)
+            val page = newPage(id, 0.0, templateId, now)
             db.pageDao().insert(page)
             recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -153,7 +161,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
      * Cuaderno hecho con un PDF ya copiado a la app ([file], en filesDir/pdf): una hoja por
      * página, con la página de fondo. Devuelve su id.
      */
-    suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int): Long = run {
+    suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val notebook = NotebookEntity(
@@ -163,9 +171,10 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 createdAt = now,
                 updatedAt = now,
                 pdfFile = file,
+                folderId = folderId,
             )
             val id = db.notebookDao().insert(notebook)
-            val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK, now).copy(pdfPage = i) }
+            val pages = List(pageCount) { i -> newPage(id, i.toDouble(), PageTemplate.BLANK.id, now).copy(pdfPage = i) }
             db.pageDao().insertAll(pages)
             recordUpserts(SyncKind.NOTEBOOK, listOf(notebook.uid), now)
             recordUpserts(SyncKind.PAGE, pages.map { it.uid }, now)
@@ -184,8 +193,93 @@ class NoteRepository(private val db: GabNoteDatabase) {
         }
     }
 
-    fun deleteNotebook(context: Context, id: Long) = enqueue {
-        val notebook = db.notebookDao().get(id) ?: return@enqueue
+    fun deleteNotebook(context: Context, id: Long) = enqueue { deleteNotebookNow(context, id) }
+
+    // ---- Carpetas y favoritos (Etapa 24) ---------------------------------------------------------
+
+    fun observeFolders(): Flow<List<com.gabi.gabnote.data.entity.FolderEntity>> = db.folderDao().observeAll()
+
+    suspend fun createFolder(name: String, color: Int): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val folder = com.gabi.gabnote.data.entity.FolderEntity(
+                name = name, color = color, sortOrder = db.folderDao().maxSortOrder() + 1, createdAt = now, updatedAt = now,
+            )
+            val id = db.folderDao().insert(folder)
+            recordUpserts(SyncKind.FOLDER, listOf(folder.uid), now)
+            id
+        }
+    }
+
+    fun updateFolder(id: Long, name: String, color: Int) = enqueue {
+        db.withTransaction {
+            val folder = db.folderDao().get(id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            db.folderDao().update(id, name, color, now)
+            recordUpserts(SyncKind.FOLDER, listOf(folder.uid), now)
+        }
+    }
+
+    /**
+     * Borra la carpeta. Sus cuadernos pasan a la raíz o, con [deleteNotebooks], se borran con todo
+     * lo que tienen.
+     */
+    fun deleteFolder(context: Context, id: Long, deleteNotebooks: Boolean) = enqueue {
+        val folder = db.folderDao().get(id) ?: return@enqueue
+        val notebooks = db.notebookDao().idsInFolder(id)
+        if (deleteNotebooks) {
+            for (nb in notebooks) deleteNotebookNow(context, nb)
+        }
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            if (!deleteNotebooks) {
+                for (nb in notebooks) db.notebookDao().setFolder(nb, null, now)
+                recordUpserts(SyncKind.NOTEBOOK, notebooks.mapNotNull { db.notebookDao().uidOf(it) }, now)
+            }
+            db.folderDao().delete(id)
+            recordDeletes(SyncKind.FOLDER, listOf(folder.uid), now)
+        }
+    }
+
+    /** Mueve el cuaderno a la carpeta [folderId] (null = raíz). */
+    fun moveNotebook(id: Long, folderId: Long?) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setFolder(id, folderId, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Etapa 27: "Hoja continua" o "Hojas normales". */
+    fun setContinuous(id: Long, continuous: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setContinuous(id, continuous, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Etapa 27: la hoja continua crece hasta [height] (unidades de la hoja). Nunca se achica. */
+    fun growPage(notebookId: Long, pageId: Long, height: Float) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.pageDao().setHeight(pageId, height, now)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
+        }
+    }
+
+    fun setFavorite(id: Long, favorite: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.notebookDao().setFavorite(id, favorite, now)
+            recordUpserts(SyncKind.NOTEBOOK, listOfNotNull(db.notebookDao().uidOf(id)), now)
+        }
+    }
+
+    /** Borra el cuaderno ya, dentro de la cola de escritura. */
+    private suspend fun deleteNotebookNow(context: Context, id: Long) {
+        val notebook = db.notebookDao().get(id) ?: return
         val pdf = notebook.pdfFile
         val pdfUnused = db.withTransaction {
             db.notebookDao().deleteWithContent(id)
@@ -207,7 +301,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
         // Un cuaderno nunca queda sin hojas.
         pages.ifEmpty {
             val now = System.currentTimeMillis()
-            val page = newPage(notebookId, 0.0, PageTemplate.BLANK, now)
+            val page = newPage(notebookId, 0.0, PageTemplate.BLANK.id, now)
             db.withTransaction {
                 val id = db.pageDao().insert(page)
                 recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -217,11 +311,13 @@ class NoteRepository(private val db: GabNoteDatabase) {
     }
 
     /** Hoja nueva al final del cuaderno. */
-    suspend fun addPage(notebookId: Long, template: PageTemplate): PageEntity = run {
+    suspend fun addPage(notebookId: Long, template: PageTemplate): PageEntity = addPage(notebookId, template.id)
+
+    suspend fun addPage(notebookId: Long, templateId: String): PageEntity = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val position = (db.pageDao().maxPosition(notebookId) ?: -1.0) + 1.0
-            val page = newPage(notebookId, position, template, now)
+            val page = newPage(notebookId, position, templateId, now)
             val id = db.pageDao().insert(page)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -229,10 +325,12 @@ class NoteRepository(private val db: GabNoteDatabase) {
         }
     }
 
-    fun setTemplate(notebookId: Long, pageId: Long, template: PageTemplate) = enqueue {
+    fun setTemplate(notebookId: Long, pageId: Long, template: PageTemplate) = setTemplate(notebookId, pageId, template.id)
+
+    fun setTemplate(notebookId: Long, pageId: Long, templateId: String) = enqueue {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            db.pageDao().setTemplate(pageId, template.id, now)
+            db.pageDao().setTemplate(pageId, templateId, now)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOfNotNull(db.pageDao().uidOf(pageId)), now)
         }
@@ -255,12 +353,15 @@ class NoteRepository(private val db: GabNoteDatabase) {
     }
 
     /** Hoja nueva en el lugar [index] (0 = primera), con el formato [template]. */
-    suspend fun insertPage(notebookId: Long, index: Int, template: PageTemplate): PageEntity = run {
+    suspend fun insertPage(notebookId: Long, index: Int, template: PageTemplate): PageEntity =
+        insertPage(notebookId, index, template.id)
+
+    suspend fun insertPage(notebookId: Long, index: Int, templateId: String): PageEntity = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val pages = db.pageDao().pagesOf(notebookId)
             val position = positionFor(pages, index.coerceIn(0, pages.size), now)
-            val page = newPage(notebookId, position, template, now)
+            val page = newPage(notebookId, position, templateId, now)
             val id = db.pageDao().insert(page)
             db.notebookDao().touch(notebookId, now)
             recordUpserts(SyncKind.PAGE, listOf(page.uid), now)
@@ -288,8 +389,24 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
                 val elements = db.elementDao().elementsOfPage(pageId)
                 val ids = elements.associate { it.id to newElementId() }
+                // Etapa 29a: las capas de la hoja se copian (con uid nuevos; la Principal, con el de la hoja nueva).
+                val newPageUid = db.pageDao().uidOf(newPageId).orEmpty()
+                val sourceUid = db.pageDao().uidOf(pageId).orEmpty()
+                val layerIds = HashMap<Long, Long>()
+                for (layer in db.layerDao().forPage(pageId)) {
+                    val principal = layer.uid == com.gabi.gabnote.data.entity.LayerEntity.principalUid(sourceUid)
+                    val copy = layer.copy(
+                        id = 0, pageId = newPageId, createdAt = now, updatedAt = now,
+                        uid = if (principal) com.gabi.gabnote.data.entity.LayerEntity.principalUid(newPageUid) else newUid(),
+                    )
+                    layerIds[layer.id] = db.layerDao().insert(copy)
+                    recordUpserts(SyncKind.LAYER, listOf(copy.uid), now)
+                }
                 val newElements = elements.map {
-                    it.copy(id = ids.getValue(it.id), pageId = newPageId, createdAt = now, uid = newUid())
+                    it.copy(
+                        id = ids.getValue(it.id), pageId = newPageId, createdAt = now, uid = newUid(),
+                        layerId = it.layerId?.let(layerIds::get),
+                    )
                 }
                 val strokes = db.elementDao().strokeDataOfPage(pageId).map {
                     StrokeDataEntity(ids.getValue(it.elementId), it.brushFamily, it.colorArgb, it.size, it.epsilon, it.inputs)
@@ -355,22 +472,214 @@ class NoteRepository(private val db: GabNoteDatabase) {
             true
         }
 
-    private fun newPage(notebookId: Long, position: Double, template: PageTemplate, now: Long) =
+    private fun newPage(notebookId: Long, position: Double, templateId: String, now: Long) =
         PageEntity(
             notebookId = notebookId,
             position = position,
             widthPt = PageSize.WIDTH,
             heightPt = PageSize.HEIGHT,
-            templateId = template.id,
+            templateId = templateId,
             updatedAt = now,
         )
+
+    // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
+
+    fun observeLayers(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LayerEntity>> = db.layerDao().observeForPage(pageId)
+
+    suspend fun layersOf(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity> = run { db.layerDao().forPage(pageId) }
+
+    /** Etapa 30b: el momento de la grabación de cada trazo de la hoja que lo tiene. */
+    suspend fun elementAudio(pageId: Long): Map<Long, com.gabi.gabnote.canvas.AudioStamp> = run {
+        db.elementDao().audioOfPage(pageId).associate { it.id to com.gabi.gabnote.canvas.AudioStamp(it.audioUid, it.audioMs) }
+    }
+
+    /** Etapa 29b: capas ocultas en el cuaderno (lo pendiente de guardar ya cuenta). */
+    suspend fun hiddenLayers(notebookId: Long): Int = run { db.layerDao().hiddenInNotebook(notebookId) }
+
+    /** La capa de cada elemento de la hoja (sin entrada o null = Principal). */
+    suspend fun elementLayers(pageId: Long): Map<Long, Long?> = run {
+        db.layerDao().elementLayers(pageId).associate { it.id to it.layerId }
+    }
+
+    /** Capa nueva encima de todas. Devuelve su id. */
+    suspend fun addLayer(notebookId: Long, pageId: Long, name: String, sortOrder: Int): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val layer = com.gabi.gabnote.data.entity.LayerEntity(
+                pageId = pageId, name = name, sortOrder = sortOrder, visible = true, locked = false, createdAt = now, updatedAt = now,
+            )
+            val id = db.layerDao().insert(layer)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.LAYER, listOf(layer.uid), now)
+            id
+        }
+    }
+
+    /**
+     * Cambia nombre, orden, visible o bloqueada. [id] null = la Principal de la hoja (se crea su
+     * fila, con el uid de siempre, la primera vez que se cambia).
+     */
+    fun updateLayer(pageId: Long, id: Long?, name: String, sortOrder: Int, visible: Boolean, locked: Boolean) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rowId = id ?: principalRow(pageId, now)
+            db.layerDao().update(rowId, name, sortOrder, visible, locked, now)
+            db.pageDao().touch(pageId, now)
+            recordUpserts(SyncKind.LAYER, listOfNotNull(db.layerDao().get(rowId)?.uid), now)
+        }
+    }
+
+    /** Id de la fila de la Principal de [pageId]; si no existe, la crea. */
+    private suspend fun principalRow(pageId: Long, now: Long): Long {
+        val uid = com.gabi.gabnote.data.entity.LayerEntity.principalUid(db.pageDao().uidOf(pageId).orEmpty())
+        db.layerDao().byUid(uid)?.let { return it.id }
+        return db.layerDao().insert(
+            com.gabi.gabnote.data.entity.LayerEntity(
+                pageId = pageId, name = com.gabi.gabnote.data.entity.LayerEntity.PRINCIPAL_NAME, sortOrder = 0,
+                visible = true, locked = false, createdAt = now, updatedAt = now, uid = uid,
+            )
+        )
+    }
+
+    /** Borra la capa [id] (no la Principal). Sus elementos los quita antes el editor (con su historial). */
+    fun deleteLayer(id: Long) = enqueue {
+        db.withTransaction {
+            val layer = db.layerDao().get(id) ?: return@withTransaction
+            db.layerDao().delete(id)
+            recordDeletes(SyncKind.LAYER, listOf(layer.uid), System.currentTimeMillis())
+        }
+    }
+
+    // ---- Grabaciones (Etapa 30a) ---------------------------------------------------------------
+
+    fun observeRecordings(notebookId: Long): Flow<List<com.gabi.gabnote.data.entity.RecordingEntity>> =
+        db.recordingDao().observeForNotebook(notebookId)
+
+    /** Guarda una grabación terminada ([file] ya está en filesDir/recordings). Devuelve su id. */
+    suspend fun addRecording(
+        notebookId: Long, file: String, durationMs: Long, createdAt: Long,
+        uid: String = com.gabi.gabnote.data.entity.newUid(),
+    ): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rec = com.gabi.gabnote.data.entity.RecordingEntity(
+                notebookId = notebookId, file = file, durationMs = durationMs, createdAt = createdAt, uid = uid,
+            )
+            val id = db.recordingDao().insert(rec)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.RECORDING, listOf(rec.uid), now)
+            recordFiles(FileKind.RECORDINGS, listOf(file), now)
+            id
+        }
+    }
+
+    /** Borra la grabación (no se puede deshacer). Devuelve su archivo, para borrarlo del dispositivo. */
+    suspend fun deleteRecording(id: Long): String? = run {
+        db.withTransaction {
+            val rec = db.recordingDao().get(id) ?: return@withTransaction null
+            val now = System.currentTimeMillis()
+            db.recordingDao().delete(id)
+            db.notebookDao().touch(rec.notebookId, now)
+            recordDeletes(SyncKind.RECORDING, listOf(rec.uid), now)
+            rec.file
+        }
+    }
+
+    // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
+
+    fun observeLinks(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>> = db.linkDao().observeForPage(pageId)
+
+    suspend fun linksOf(pageId: Long): List<com.gabi.gabnote.data.entity.LinkEntity> = run { db.linkDao().forPage(pageId) }
+
+    fun addLink(notebookId: Long, pageId: Long, zone: android.graphics.RectF, type: com.gabi.gabnote.data.entity.LinkType, target: String) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val link = com.gabi.gabnote.data.entity.LinkEntity(
+                pageId = pageId, left = zone.left, top = zone.top, right = zone.right, bottom = zone.bottom,
+                type = type, target = target, createdAt = now, updatedAt = now,
+            )
+            db.linkDao().insert(link)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.LINK, listOf(link.uid), now)
+        }
+    }
+
+    fun updateLink(id: Long, type: com.gabi.gabnote.data.entity.LinkType, target: String) = enqueue {
+        db.withTransaction {
+            val link = db.linkDao().get(id) ?: return@withTransaction
+            val now = System.currentTimeMillis()
+            db.linkDao().update(id, type, target, now)
+            recordUpserts(SyncKind.LINK, listOf(link.uid), now)
+        }
+    }
+
+    fun deleteLink(id: Long) = enqueue {
+        db.withTransaction {
+            val link = db.linkDao().get(id) ?: return@withTransaction
+            db.linkDao().delete(id)
+            recordDeletes(SyncKind.LINK, listOf(link.uid), System.currentTimeMillis())
+        }
+    }
+
+    suspend fun pageByUid(uid: String): PageEntity? = run { db.linkDao().pageByUid(uid) }
+
+    suspend fun notebookByUid(uid: String): NotebookEntity? = run { db.linkDao().notebookByUid(uid) }
+
+    suspend fun pageUid(pageId: Long): String? = run { db.pageDao().uidOf(pageId) }
+
+    suspend fun notebookUid(notebookId: Long): String? = run { db.notebookDao().uidOf(notebookId) }
+
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    fun observeTemplates(): Flow<List<com.gabi.gabnote.data.entity.TemplateEntity>> = db.templateDao().observeAll()
+
+    suspend fun template(id: String): com.gabi.gabnote.data.entity.TemplateEntity? = run { db.templateDao().get(id) }
+
+    /** Guarda las plantillas recién importadas (sus imágenes ya están en filesDir/templates). */
+    suspend fun addTemplates(imported: List<com.gabi.gabnote.data.media.TemplateFiles.Imported>): List<com.gabi.gabnote.data.entity.TemplateEntity> = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rows = imported.mapIndexed { i, t ->
+                com.gabi.gabnote.data.entity.TemplateEntity(
+                    id = com.gabi.gabnote.data.entity.newUid(), name = t.name, file = t.file, width = t.width,
+                    height = t.height, createdAt = now + i, updatedAt = now,
+                )
+            }
+            db.templateDao().insertAll(rows)
+            recordUpserts(SyncKind.TEMPLATE, rows.map { it.id }, now)
+            recordFiles(FileKind.TEMPLATES, rows.map { it.file }, now)
+            rows
+        }
+    }
+
+    fun renameTemplate(id: String, name: String) = enqueue {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            db.templateDao().rename(id, name, now)
+            recordUpserts(SyncKind.TEMPLATE, listOf(id), now)
+        }
+    }
+
+    /** Borra la plantilla; las hojas que la usaban se ven en blanco. Su imagen se limpia después. */
+    fun deleteTemplate(id: String) = enqueue {
+        db.withTransaction {
+            db.templateDao().delete(id)
+            recordDeletes(SyncKind.TEMPLATE, listOf(id), System.currentTimeMillis())
+        }
+    }
 
     // ---- Trazos -----------------------------------------------------------------------------
 
     suspend fun strokesForPage(pageId: Long): List<StrokeRow> = run { db.elementDao().strokesForPage(pageId) }
 
-    /** Guarda un cambio de la hoja (sin esperar). Se llama desde el hilo principal. */
-    fun persist(notebookId: Long, pageId: Long, change: Change) {
+    /**
+     * Guarda un cambio de la hoja (sin esperar). Se llama desde el hilo principal. [layers]: la capa
+     * de cada elemento (Etapa 29a; sin entrada = Principal).
+     */
+    fun persist(
+        notebookId: Long, pageId: Long, change: Change, layers: Map<Long, Long?> = emptyMap(),
+        audio: Map<Long, com.gabi.gabnote.canvas.AudioStamp> = emptyMap(),
+    ) {
         val now = System.currentTimeMillis()
         val removedIds = change.removed.map { it.id }
         val elements = change.added.map { item ->
@@ -385,6 +694,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
                     is TextItem -> ElementType.TEXT
                 },
                 zIndex = item.z,
+                layerId = layers[item.id],
+                audioUid = audio[item.id]?.uid,
+                audioMs = audio[item.id]?.ms,
                 left = b?.left ?: 0f,
                 top = b?.top ?: 0f,
                 right = b?.right ?: 0f,
@@ -403,7 +715,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
             TapeDataEntity(it.id, it.x0, it.y0, it.x1, it.y1, it.width, it.design)
         }
         val texts = change.added.filterIsInstance<TextItem>().map {
-            TextDataEntity(it.id, it.text, it.font, it.color, it.cx, it.cy, it.size, it.rotation, it.w, it.h)
+            TextDataEntity(it.id, it.text, it.font, it.color, it.cx, it.cy, it.size, it.rotation, it.w, it.h, it.boxWidth, it.bold)
         }
         val inks = change.added.filterIsInstance<InkItem>()
         enqueue {
@@ -469,7 +781,10 @@ class NoteRepository(private val db: GabNoteDatabase) {
             }
             val texts = rows.texts.map { r ->
                 val d = r.data
-                TextItem(r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation, d.width, d.height)
+                TextItem(
+                    r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation,
+                    d.width, d.height, d.boxWidth, d.bold,
+                )
             }
             strokes + images + tapes + texts
         }
@@ -507,6 +822,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
         val cutoff = System.currentTimeMillis() - MIN_FILE_AGE_MS
         MediaFiles.cleanUp(context, images + pending, thumbs + pending, cutoff)
         PdfFiles.cleanUp(context, db.notebookDao().allPdfFiles().toSet() + pending, cutoff)
+        MediaFiles.cleanDir(MediaFiles.templatesDir(context), db.templateDao().allFiles().toSet() + pending, cutoff)
+        // Etapa 30a: una grabación en curso todavía no tiene fila; nunca se borra un .m4a reciente.
+        MediaFiles.cleanDir(com.gabi.gabnote.data.media.RecordingFiles.dir(context), db.recordingDao().allFiles().toSet() + pending, cutoff)
     }
 
     companion object {
@@ -517,6 +835,20 @@ class NoteRepository(private val db: GabNoteDatabase) {
     // ---- Etiquetas ----------------------------------------------------------------------------
 
     fun observeTags(notebookId: Long): Flow<List<TagEntity>> = db.tagDao().observeForNotebook(notebookId)
+
+    /** Etapa 25b: hojas cuyo texto escrito a mano tiene todas las [words] (ya normalizadas). */
+    suspend fun searchPages(words: List<String>): List<com.gabi.gabnote.data.dao.PageSearchRow> {
+        // Solo letras y números: nada que pueda romper la sintaxis de FTS. Cada palabra, como prefijo.
+        val terms = words.map { w -> w.filter { it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+        if (terms.isEmpty()) return emptyList()
+        return db.pageTextDao().search(terms.joinToString(" ") { "$it*" })
+    }
+
+    fun observeIndexProgress(): Flow<Pair<Int, Int>> =
+        kotlinx.coroutines.flow.combine(db.pageTextDao().observeIndexedCount(), db.pageTextDao().observePageCount()) { a, b -> a to b }
+
+    /** Etapa 25a: todas las etiquetas, para buscarlas desde la biblioteca. */
+    fun observeAllTags(): Flow<List<com.gabi.gabnote.data.dao.TagSearchRow>> = db.tagDao().observeAllForSearch()
 
     suspend fun addTag(tag: TagEntity): Long = run {
         db.withTransaction {

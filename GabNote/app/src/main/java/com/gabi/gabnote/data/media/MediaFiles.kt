@@ -25,6 +25,9 @@ object MediaFiles {
     fun mediaDir(context: Context) = File(context.filesDir, "media").apply { mkdirs() }
     fun tagsDir(context: Context) = File(context.filesDir, "tags").apply { mkdirs() }
 
+    /** Etapa 26: imágenes de las plantillas propias. */
+    fun templatesDir(context: Context) = File(context.filesDir, "templates").apply { mkdirs() }
+
     /**
      * Lee la imagen de [uri] (galería, cámara o carpeta de stickers), la achica si hace falta
      * (respetando la orientación de la foto) y guarda una copia WebP comprimida que conserva

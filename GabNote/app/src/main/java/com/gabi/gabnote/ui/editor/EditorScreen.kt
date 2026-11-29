@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +55,14 @@ import com.gabi.gabnote.tools.PageTemplate
  */
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun EditorScreen(
+    notebookId: Long,
+    vm: EditorViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Etapa 28: un enlace lleva a otro cuaderno. */
+    onOpenNotebook: (Long) -> Unit = {},
+) {
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     BackHandler(onBack = onBack)
     // Etapa 19: celular (pantalla chica).
@@ -89,19 +97,52 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
         val uri = cameraUri
         if (ok && uri != null) insert(uri, sticker = false)
     }
-    // 📄 Exportar: el selector de archivos de Android elige dónde guardar el PDF nuevo.
+    // 📤 Exportar: el selector de archivos de Android elige dónde guardar el PDF o el PNG nuevo.
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) vm.exportPdf(uri)
+        if (uri != null) vm.exportTo(uri)
     }
-    fun chooseExportPlace(withTapes: Boolean) {
-        vm.askExport = false
-        vm.exportWithTapes = withTapes
-        runCatching { savePdf.launch(vm.exportFileName) }
+    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri != null) vm.exportTo(uri)
+    }
+    fun saveExport() {
+        val launcher = if (vm.exportOptions.format == EditorViewModel.ExportFormat.PNG) savePng else savePdf
+        runCatching { launcher.launch(vm.exportFileName) }
             .onFailure { vm.message = "No hay un selector de archivos disponible" }
+    }
+    // Etapa 31: "Compartir" arma el archivo en la caché; aquí se abre la hoja de compartir de Android.
+    LaunchedEffect(vm.shareFile) {
+        val file = vm.shareFile ?: return@LaunchedEffect
+        vm.shareFile = null
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType(vm.exportMime)
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+            context.startActivity(android.content.Intent.createChooser(send, "Compartir ${file.name}"))
+        }.onFailure { vm.message = "No hay apps para compartir" }
+    }
+    // Etapa 30a: grabar pide el micrófono (y los avisos, para ver la grabación en curso) la primera vez.
+    val recording by com.gabi.gabnote.audio.Recorder.active.collectAsState()
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[android.Manifest.permission.RECORD_AUDIO] == true) vm.startRecording()
+        else vm.message = "Sin permiso de micrófono no se puede grabar (actívalo en Ajustes › Apps › GabNote)"
+    }
+    fun record() {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) vm.startRecording()
+        else askMic.launch(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS))
     }
     // Carpeta de stickers: se elige una vez; el permiso queda guardado.
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.chooseStickerFolder(uri)
+    }
+
+    // Etapa 30b: lo que suena va al lienzo sin recomponer la pantalla (avanza 4 veces por segundo).
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { canvasRef to vm.audioPlayback }.collect { (canvas, playback) -> canvas?.audio = playback }
     }
 
     // Llegar a una etiqueta: cuando la hoja ya está en pantalla, parpadea la zona.
@@ -119,6 +160,41 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
         }
     }
 
+    // Pegar (Etapa 23): lo de GabNote, o texto/imagen de otra app, centrado en lo que se ve.
+    val paste: () -> Unit = paste@{
+        val canvas = canvasRef ?: return@paste
+        when (val source = vm.pasteSource()) {
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Items -> canvas.pasteItems(source.items)
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Text -> canvas.pasteText(source.text)
+            is com.gabi.gabnote.canvas.PageClipboard.Source.Image ->
+                vm.insertImage(source.uri, sticker = false, center = canvas.visibleCenter()) { canvas.insertItem(it) }
+            null -> Unit
+        }
+    }
+    // El portapapeles de Android pudo cambiar mientras GabNote estaba en segundo plano.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        vm.refreshPaste()
+        onPauseOrDispose { }
+    }
+
+    // Etapa 28: elegir o editar el destino de un enlace.
+    if (vm.linkZone != null || vm.editingLink != null) {
+        val notebooks by vm.notebooksForLinks.collectAsState()
+        LinkDialog(
+            pages = vm.pages,
+            currentPageId = vm.currentPage?.id,
+            notebooks = notebooks,
+            currentNotebookId = vm.notebookId,
+            initial = vm.editingLink,
+            onSave = vm::saveLink,
+            onDelete = if (vm.editingLink != null) vm::deleteLink else null,
+            onDismiss = { vm.linkZone = null; vm.editingLink = null },
+        )
+    }
+
+    // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
+    androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
+
     Box(modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -127,17 +203,43 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                     onDocumentChanged = vm::onDocumentChanged
                     onSwipe = { toNext -> if (toNext) vm.nextPage() else vm.previousPage() }
                     onTagZone = { zone, thumb -> vm.pendingTag = zone to thumb }
+                    // Etapa 27: la hoja continua crece al escribir cerca del borde de abajo.
+                    onGrow = vm::growPage
+                    // Etapa 28: enlaces.
+                    onLinkZone = { zone -> vm.linkZone = zone }
+                    // Etapa 29b.
+                    onMoveToLayer = { items -> vm.movingToLayer = items }
+                    onOpenLink = { link -> vm.openLink(link, onOpenNotebook) }
+                    onEditLink = { link -> vm.editingLink = link }
+                    // Etapa 29a.
+                    onBlocked = { vm.message = "La capa activa está oculta o bloqueada (🗂️ Capas)" }
+                    // Etapa 30b.
+                    onAudioStroke = vm::seekToStroke
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
+                    // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
+                    onTextEditing = { style ->
+                        if (style != null) vm.onTextEditStarted(style)
+                        vm.textEditing = style != null
+                    }
+                    // Etapa 23: Copiar del lazo → portapapeles de GabNote.
+                    onCopy = vm::copyToClipboard
                     canvasRef = this
                 }
             },
             update = { canvas ->
                 canvas.tool = vm.tool
                 canvas.inkColor = vm.inkColor
+                canvas.textStyle = vm.textStyle
                 canvas.shapePen = vm.shapePen
                 canvas.rulerVisible = vm.rulerVisible
                 canvas.magnifierZoom = vm.magnifierZoom
                 canvas.template = vm.currentTemplate
+                canvas.templateImage = vm.templateBitmap
+                canvas.continuous = vm.continuous
+                canvas.links = vm.links
+                canvas.layers = vm.layers
+                canvas.activeLayerBlocked = vm.activeLayerBlocked
+                canvas.pageHeight = vm.currentPageHeight
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
@@ -168,7 +270,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                         vm.message = "➰ Encierra la escritura y toca ✨"
                     }
                 },
-                onExportPdf = { vm.askExport = true },
+                onExportPdf = vm::startExport,
+                onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
                     if (vm.stickers.isEmpty()) vm.loadStickers()
@@ -195,7 +298,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                         vm.message = "➰ Encierra la escritura y toca ✨"
                     }
                 },
-                onExportPdf = { vm.askExport = true },
+                onExportPdf = vm::startExport,
+                onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
                     if (vm.stickers.isEmpty()) vm.loadStickers()
@@ -237,7 +341,27 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 }
             }) { Text("📑", fontSize = 16.sp) }
             Spacer(Modifier.width(8.dp))
+            // Etapa 29a: panel de capas (muestra la activa si no es la Principal).
+            Pill(onClick = { panel = if (panel == SidePanel.LAYERS) SidePanel.NONE else SidePanel.LAYERS }) {
+                Text(
+                    "🗂️" + (vm.activeLayerInfo?.takeIf { !it.isPrincipal }?.let { " ${it.name}" } ?: ""),
+                    fontSize = 14.sp, maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            // Etapa 30a: grabaciones; mientras se graba muestra el tiempo.
+            Pill(onClick = { panel = if (panel == SidePanel.RECORDINGS) SidePanel.NONE else SidePanel.RECORDINGS }) {
+                val rec = recording
+                if (rec == null) Text("🎙️", fontSize = 16.sp)
+                else Text("⏺ ${com.gabi.gabnote.audio.Recorder.format(rememberRecordingElapsed(rec))}", fontSize = 14.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(8.dp))
             PageIndicator(vm = vm, compact = compact)
+            // Etapa 27: en la hoja continua deslizar no cambia de hoja; la nueva se pide aquí.
+            if (vm.continuous) {
+                Spacer(Modifier.width(8.dp))
+                Pill(onClick = vm::newPageAtEnd) { Text("＋ Hoja", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            }
         }
 
         Pill(
@@ -304,6 +428,8 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                         onClose = { panel = SidePanel.NONE },
                         inSheet = true,
                     )
+                    SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, inSheet = true)
+                    SidePanel.RECORDINGS -> RecordingsPanel(vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE }, inSheet = true)
                     SidePanel.NONE -> Unit
                 }
             }
@@ -333,33 +459,58 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
                 onClose = { panel = SidePanel.NONE },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
+            SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, modifier = Modifier.align(Alignment.CenterEnd))
+            SidePanel.RECORDINGS -> RecordingsPanel(
+                vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
             SidePanel.NONE -> Unit
         }
     }
 
-    if (vm.askExport) {
+    if (vm.askExport) ExportDialog(vm, onSave = ::saveExport, onShare = vm::exportAndShare)
+    // Etapa 29b: "Mover a capa" del lazo.
+    vm.movingToLayer?.let { items ->
+        val current = vm.layersOfMoving()
         AlertDialog(
-            onDismissRequest = { vm.askExport = false },
-            title = { Text("📄 Exportar PDF") },
+            onDismissRequest = { vm.movingToLayer = null },
+            title = { Text("🗂️ Mover a capa") },
             text = {
-                Text(
-                    "Se crea un PDF nuevo con las páginas y todo lo que anotaste; el original no cambia.\n\n" +
-                        "¿Incluyo las cintas 🩹? Si las incluyes, en el PDF tapan lo que cubren."
-                )
-            },
-            confirmButton = { TextButton(onClick = { chooseExportPlace(withTapes = true) }) { Text("Con cintas") } },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { vm.askExport = false }) { Text("Cancelar") }
-                    TextButton(onClick = { chooseExportPlace(withTapes = false) }) { Text("Sin cintas") }
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        if (items.size == 1) "1 cosa seleccionada." else "${items.size} cosas seleccionadas.",
+                        color = Color(0xFF6B7180), fontSize = 13.sp,
+                    )
+                    // La de arriba primero, como en el panel.
+                    for (layer in vm.layers.asReversed()) {
+                        val here = current == setOf(layer.key)
+                        TextButton(
+                            onClick = { vm.moveToLayer(layer) },
+                            enabled = !here,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                buildString {
+                                    append(layer.name)
+                                    if (!layer.visible) append("  🚫")
+                                    if (layer.locked) append("  🔒")
+                                    if (here) append("  (ya está aquí)")
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                fontSize = 16.sp,
+                            )
+                        }
+                    }
                 }
             },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.movingToLayer = null }) { Text("Cancelar") } },
         )
     }
     vm.exportProgress?.let { (done, total) ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("📄 Exportando PDF") },
+            title = { Text("📤 Exportando…") },
             text = {
                 Column {
                     Text("Hoja ${minOf(done + 1, total)} de $total")
@@ -384,7 +535,7 @@ fun EditorScreen(notebookId: Long, vm: EditorViewModel, onBack: () -> Unit, modi
     }
 }
 
-private enum class SidePanel { NONE, STICKERS, TAGS, PAGES }
+private enum class SidePanel { NONE, STICKERS, TAGS, PAGES, LAYERS, RECORDINGS }
 
 /** Cuánto dura "Deshacer" después de borrar una hoja. */
 private const val DELETE_UNDO_MS = 5_000L
@@ -402,6 +553,18 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
     val total = vm.pages.size
     if (total == 0) return
     var menuOpen by remember { mutableStateOf(false) }
+    // Etapa 26: plantillas propias.
+    val templates by vm.templates.collectAsState()
+    val custom = vm.customTemplateOf(vm.currentPage?.templateId, templates)
+    var managing by remember { mutableStateOf(false) }
+    val importTemplate = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) vm.importTemplates(uri) }
+    val launchImport = {
+        runCatching { importTemplate.launch(com.gabi.gabnote.ui.library.TemplateMimeTypes) }
+            .onFailure { vm.message = "No hay un selector de archivos disponible" }
+        Unit
+    }
     Box(modifier) {
         Pill(onClick = { menuOpen = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -411,7 +574,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = if (compact) " ▾" else "  ·  ${vm.currentTemplate.label} ▾",
+                    text = if (compact) " ▾" else "  ·  ${custom?.name ?: vm.currentTemplate.label} ▾",
                     fontSize = 14.sp,
                     color = Color(0xFF6B7180),
                 )
@@ -423,7 +586,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     text = {
                         Text(
                             text = template.label,
-                            fontWeight = if (template == vm.currentTemplate) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (custom == null && template == vm.currentTemplate) FontWeight.SemiBold else FontWeight.Normal,
                         )
                     },
                     onClick = {
@@ -432,7 +595,38 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                     },
                 )
             }
+            // Etapa 26: plantillas propias, importar y administrar.
+            if (templates.isNotEmpty()) androidx.compose.material3.HorizontalDivider()
+            for (t in templates) {
+                DropdownMenuItem(
+                    leadingIcon = { com.gabi.gabnote.ui.library.TemplateThumb(t, width = 28.dp, height = 38.dp) },
+                    text = { Text(t.name, fontWeight = if (t.id == custom?.id) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = {
+                        vm.setTemplate(t.templateId)
+                        menuOpen = false
+                    },
+                )
+            }
+            androidx.compose.material3.HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(if (vm.importingTemplate) "Importando…" else "📥 Importar plantilla…") },
+                enabled = !vm.importingTemplate,
+                onClick = { menuOpen = false; launchImport() },
+            )
+            if (templates.isNotEmpty()) DropdownMenuItem(
+                text = { Text("Mis plantillas…") },
+                onClick = { menuOpen = false; managing = true },
+            )
         }
+    }
+    if (managing) {
+        com.gabi.gabnote.ui.library.TemplatesDialog(
+            templates = templates,
+            onRename = vm::renameTemplate,
+            onDelete = vm::deleteTemplate,
+            onImport = { managing = false; launchImport() },
+            onDismiss = { managing = false },
+        )
     }
 }
 

@@ -80,8 +80,12 @@ class ImageItem(
 }
 
 /**
- * Texto "embellecido": una línea con fuente manuscrita, centrada en ([cx], [cy]), girada
- * [rotation]°. [size] es el tamaño de letra en unidades de la hoja; [w] y [h] su caja medida.
+ * Texto, centrado en ([cx], [cy]) y girado [rotation]°. [size] es el tamaño de letra en unidades
+ * de la hoja; [w] y [h] su caja medida.
+ *
+ * - [boxWidth] = 0: texto "embellecido" de la escritura a mano (una línea).
+ * - [boxWidth] > 0: cuadro de texto escrito con teclado (Etapa 22): el texto se parte en líneas
+ *   dentro de ese ancho y el alto crece solo. Se dibuja con [TextRender].
  */
 class TextItem(
     override val id: Long,
@@ -95,11 +99,16 @@ class TextItem(
     val rotation: Float,
     val w: Float,
     val h: Float,
+    val boxWidth: Float = 0f,
+    val bold: Boolean = false,
 ) : PageItem {
+    val isBox: Boolean get() = boxWidth > 0f
+
     fun copy(
         id: Long = this.id, z: Int = this.z, cx: Float = this.cx, cy: Float = this.cy,
         size: Float = this.size, rotation: Float = this.rotation, w: Float = this.w, h: Float = this.h,
-    ) = TextItem(id, z, text, font, color, cx, cy, size, rotation, w, h)
+        boxWidth: Float = this.boxWidth,
+    ) = TextItem(id, z, text, font, color, cx, cy, size, rotation, w, h, boxWidth, bold)
 
     fun corners(): FloatArray {
         val m = Matrix().apply { setRotate(rotation); postTranslate(cx, cy) }
@@ -158,7 +167,10 @@ fun PageItem.transformed(t: Matrix): PageItem = when (this) {
         val scale = hypot(v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y])
         val angle = Math.toDegrees(kotlin.math.atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]).toDouble()).toFloat()
         val c = floatArrayOf(cx, cy).also { t.mapPoints(it) }
-        copy(cx = c[0], cy = c[1], size = size * scale, w = w * scale, h = h * scale, rotation = (rotation + angle) % 360f)
+        copy(
+            cx = c[0], cy = c[1], size = size * scale, w = w * scale, h = h * scale,
+            boxWidth = boxWidth * scale, rotation = (rotation + angle) % 360f,
+        )
     }
     is TapeItem -> {
         val v = FloatArray(9).also { t.getValues(it) }
@@ -193,9 +205,34 @@ fun ImageItem.croppedTo(r: RectF): ImageItem? {
     return copy(cx = ncx, cy = ncy, w = w * (u1 - u0), h = h * (v1 - v0), crop = newCrop)
 }
 
-/** Un cambio en la hoja: lo que se quitó y lo que se agregó. Deshacer = aplicar el inverso. */
-class Change(val removed: List<PageItem>, val added: List<PageItem>) {
-    fun inverse() = Change(removed = added, added = removed)
+/** Etapa 30b: grabación ([uid]) y momento ([ms] desde que empezó) en que se hizo un trazo. */
+data class AudioStamp(val uid: String, val ms: Long)
+
+/** Etapa 30b: grabación abierta en el reproductor ([uid]) y por dónde va ([positionMs]). */
+data class AudioPlayback(val uid: String, val positionMs: Long)
+
+/** Cuánto duró el trazo (del primer al último punto), en ms. */
+fun InkItem.durationMs(): Long {
+    val inputs = stroke.inputs
+    if (inputs.size == 0) return 0
+    val last = androidx.ink.strokes.StrokeInput()
+    inputs.populate(inputs.size - 1, last)
+    return last.elapsedTimeMillis
+}
+
+/**
+ * Un cambio en la hoja: lo que se quitó y lo que se agregó. Deshacer = aplicar el inverso.
+ *
+ * [layers] fija la capa de lo agregado y [removedLayers] guarda la que tenía lo quitado (Etapa 29b:
+ * mover a otra capa); vacíos = cada cosa conserva o hereda su capa como siempre.
+ */
+class Change(
+    val removed: List<PageItem>,
+    val added: List<PageItem>,
+    val layers: Map<Long, Long?> = emptyMap(),
+    val removedLayers: Map<Long, Long?> = emptyMap(),
+) {
+    fun inverse() = Change(removed = added, added = removed, layers = removedLayers, removedLayers = layers)
     fun isEmpty() = removed.isEmpty() && added.isEmpty()
 }
 
@@ -217,6 +254,97 @@ class PageDocument(
     private val list = ArrayList(initialItems.sortedWith(order))
     val items: List<PageItem> get() = list
 
+    // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
+
+    /** Capa de cada elemento (id de la capa; null o sin entrada = Principal). Se conserva al quitar (deshacer). */
+    val layerOf = HashMap<Long, Long?>()
+
+    /** Capa donde van los elementos nuevos (null = Principal). */
+    var activeLayer: Long? = null
+
+    /** ¿Se puede seleccionar o borrar? (Lo de capas ocultas o bloqueadas, no.) */
+    var editable: (PageItem) -> Boolean = { true }
+
+    fun layerKey(item: PageItem): Long? = layerOf[item.id]
+
+    val editableItems: List<PageItem> get() = list.filter(editable)
+    val editableInks: List<InkItem> get() = inks.filter(editable)
+
+    /**
+     * Capa de lo nuevo: si reemplaza cosas de una sola capa (borrar por área, letra bonita,
+     * autoforma), la de ellas; si no, la activa.
+     */
+    private fun assignLayers(change: Change) {
+        val from = change.removed.map { layerOf[it.id] }.distinct()
+        val layer = if (change.removed.isNotEmpty() && from.size == 1) from[0] else activeLayer
+        for (item in change.added) if (!layerOf.containsKey(item.id)) layerOf[item.id] = layer
+        layerOf.putAll(change.layers)
+        assignAudio(change)
+    }
+
+    // ---- Audio (Etapa 30b) ---------------------------------------------------------------------
+
+    /** Momento de la grabación de cada trazo que lo tiene. Se conserva al quitar (deshacer). */
+    val audioOf = HashMap<Long, AudioStamp>()
+
+    /** Si se está grabando este cuaderno: la grabación y el momento actual. */
+    var audioClock: () -> AudioStamp? = { null }
+
+    /**
+     * Trazos nuevos: si reemplazan otros (pedazos del borrador, autoforma), heredan su momento;
+     * si no, y se está grabando, el de ahora menos lo que duró el trazo (= cuando bajó el lápiz).
+     */
+    private fun assignAudio(change: Change) {
+        val added = change.added.filterIsInstance<InkItem>().filter { !audioOf.containsKey(it.id) }
+        if (added.isEmpty()) return
+        if (change.removed.isNotEmpty()) {
+            val sources = change.removed.filterIsInstance<InkItem>().filter { audioOf.containsKey(it.id) }
+            if (sources.isEmpty()) return
+            val shared = sources.map { audioOf.getValue(it.id) }.distinct().singleOrNull()
+                ?.takeIf { sources.size == change.removed.size }
+            for (item in added) {
+                // Cada pedazo, del trazo que lo contiene (el más chico si hay varios).
+                val from = shared ?: item.bounds?.let { b ->
+                    sources.filter { s ->
+                        val o = s.bounds ?: return@filter false
+                        b.xMin >= o.xMin - 1f && b.xMax <= o.xMax + 1f && b.yMin >= o.yMin - 1f && b.yMax <= o.yMax + 1f
+                    }.minByOrNull { s -> s.bounds!!.let { (it.xMax - it.xMin) * (it.yMax - it.yMin) } }
+                        ?.let { audioOf[it.id] }
+                }
+                if (from != null) audioOf[item.id] = from
+            }
+            return
+        }
+        val now = audioClock() ?: return
+        for (item in added) audioOf[item.id] = AudioStamp(now.uid, (now.ms - item.durationMs()).coerceAtLeast(0))
+    }
+
+    /**
+     * Etapa 29b: pasa [items] a la capa [layer] (null = Principal) como un solo paso de deshacer.
+     * Son los mismos elementos (mismos ids): solo cambia su capa. Devuelve cuántos se movieron.
+     */
+    fun moveToLayer(items: List<PageItem>, layer: Long?): Int {
+        val present = list.mapTo(HashSet()) { it.id }
+        val moving = items.filter { it.id in present && layerOf[it.id] != layer }
+        if (moving.isEmpty()) return 0
+        commit(
+            Change(
+                removed = moving,
+                added = moving,
+                layers = moving.associate { it.id to layer },
+                removedLayers = moving.associate { it.id to layerOf[it.id] },
+            )
+        )
+        return moving.size
+    }
+
+    /** Olvida el deshacer y rehacer (p. ej. después de borrar una capa con lo que tenía). */
+    fun clearHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        onChanged?.invoke()
+    }
+
     /** Solo los trazos (lo que usan el borrador y la autoforma). */
     var inks: List<InkItem> = list.filterIsInstance<InkItem>()
         private set
@@ -227,6 +355,9 @@ class PageDocument(
     /** Avisa a la vista (redibujar) y a la barra (habilitar deshacer/rehacer). */
     var onChanged: (() -> Unit)? = null
 
+    /** Etapa 27: cada cambio nuevo (no deshacer/rehacer), para que la hoja continua crezca. */
+    var onCommitted: ((Change) -> Unit)? = null
+
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
@@ -234,19 +365,21 @@ class PageDocument(
     fun nextZ(): Int = (list.maxOfOrNull { it.z } ?: -1) + 1
 
     /** Elemento encima de todo en (x, y): cinta, foto o sticker. */
-    fun tapeAt(x: Float, y: Float): TapeItem? = list.asReversed().firstOrNull { it is TapeItem && it.contains(x, y) } as TapeItem?
-    fun imageAt(x: Float, y: Float): ImageItem? = list.asReversed().firstOrNull { it is ImageItem && it.contains(x, y) } as ImageItem?
-    fun textAt(x: Float, y: Float): TextItem? = list.asReversed().firstOrNull { it is TextItem && it.contains(x, y) } as TextItem?
+    fun tapeAt(x: Float, y: Float): TapeItem? = list.asReversed().firstOrNull { it is TapeItem && it.contains(x, y) && editable(it) } as TapeItem?
+    fun imageAt(x: Float, y: Float): ImageItem? = list.asReversed().firstOrNull { it is ImageItem && it.contains(x, y) && editable(it) } as ImageItem?
+    fun textAt(x: Float, y: Float): TextItem? = list.asReversed().firstOrNull { it is TextItem && it.contains(x, y) && editable(it) } as TextItem?
 
     /** Cambio nuevo (trazo terminado o borrado terminado): entra al historial y se guarda. */
     fun commit(change: Change) {
         if (change.isEmpty()) return
+        assignLayers(change)
         if (gesture == null) apply(change)
         undoStack.addLast(change)
         if (undoStack.size > HISTORY_LIMIT) undoStack.removeFirst()
         redoStack.clear()
         persist(change)
         onChanged?.invoke()
+        onCommitted?.invoke(change)
     }
 
     fun undo() {
@@ -256,6 +389,22 @@ class PageDocument(
         redoStack.addLast(change)
         persist(inverse)
         onChanged?.invoke()
+    }
+
+    /**
+     * Si lo último que se hizo fue agregar solo [id] (el punto que deja un toque con la pluma),
+     * lo quita como si no hubiera pasado (sin dejarlo para rehacer). Lo usa el doble toque sobre
+     * un cuadro de texto (Etapa 22).
+     */
+    fun dropLastAdded(id: Long): Boolean {
+        val last = undoStack.lastOrNull() ?: return false
+        if (last.removed.isNotEmpty() || last.added.singleOrNull()?.id != id) return false
+        undoStack.removeLast()
+        val inverse = last.inverse()
+        apply(inverse)
+        persist(inverse)
+        onChanged?.invoke()
+        return true
     }
 
     fun redo() {
@@ -296,6 +445,7 @@ class PageDocument(
     /** Aplica en pantalla sin tocar el historial ni la base. */
     fun applyLive(removed: List<PageItem>, added: List<PageItem>) {
         val g = gesture ?: return
+        assignLayers(Change(removed, added))
         for (item in removed) {
             // Si el pedazo nació en este mismo gesto, simplemente desaparece.
             if (g.created.remove(item.id) == null) g.removedOriginals[item.id] = item
@@ -314,6 +464,7 @@ class PageDocument(
     }
 
     private fun apply(change: Change) {
+        layerOf.putAll(change.layers)
         if (change.removed.isNotEmpty()) {
             val ids = change.removed.mapTo(HashSet()) { it.id }
             list.removeAll { it.id in ids }

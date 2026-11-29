@@ -41,10 +41,8 @@ object Handwriting {
      * Reconoce los trazos (en el orden en que se escribieron) y devuelve hasta [max] opciones,
      * de la más probable a la menos.
      */
-    suspend fun recognize(strokes: List<InkItem>, area: RectF, max: Int = 3): List<String> {
-        val client = recognizer ?: DigitalInkRecognition.getClient(
-            DigitalInkRecognizerOptions.builder(model).setMaxResultCount(max).build()
-        ).also { recognizer = it }
+    suspend fun recognize(strokes: List<InkItem>, area: RectF, max: Int = 3, preContext: String = ""): List<String> {
+        val client = client()
 
         val ink = Ink.builder()
         val input = StrokeInput()
@@ -58,12 +56,19 @@ object Handwriting {
             ink.addStroke(stroke.build())
         }
         val context = RecognitionContext.builder()
-            .setPreContext("")
+            // Lo escrito justo antes (la línea anterior, al indexar): mejora el reconocimiento.
+            .setPreContext(preContext)
             .setWritingArea(WritingArea(area.width().coerceAtLeast(1f), area.height().coerceAtLeast(1f)))
             .build()
         val result = client.recognize(ink.build(), context).await()
         return result.candidates.map { it.text.trim() }.filter { it.isNotEmpty() }.distinct().take(max)
     }
+
+    /** Uno solo para la app (lo usan ✨ y el índice de búsqueda, Etapa 25b). */
+    @Synchronized
+    private fun client(): DigitalInkRecognizer = recognizer ?: DigitalInkRecognition.getClient(
+        DigitalInkRecognizerOptions.builder(model).setMaxResultCount(3).build()
+    ).also { recognizer = it }
 
     private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
         addOnSuccessListener { cont.resume(it) }

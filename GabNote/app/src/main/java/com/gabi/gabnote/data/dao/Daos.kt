@@ -31,6 +31,14 @@ class NotebookSummary(
     val pageCount: Int,
     /** Hecho con un PDF. */
     val isPdf: Boolean,
+    val createdAt: Long = 0,
+    /** Etapa 24: carpeta (null = raíz) y estrella. */
+    val folderId: Long? = null,
+    val favorite: Boolean = false,
+    /** Etapa 27: hoja continua. */
+    val continuous: Boolean = false,
+    /** Etapa 28: id global (para enlazar a este cuaderno). */
+    val uid: String = "",
 )
 
 @Dao
@@ -38,7 +46,9 @@ interface NotebookDao {
     @Query(
         "SELECT n.id, n.title, n.coverColor, n.updatedAt, " +
             "(SELECT COUNT(*) FROM page p WHERE p.notebookId = n.id) AS pageCount, " +
-            "(n.pdfFile IS NOT NULL) AS isPdf " +
+            "(n.pdfFile IS NOT NULL) AS isPdf, n.createdAt, " +
+            // Una carpeta que ya no existe (borrada en otro dispositivo) cuenta como raíz.
+            "(SELECT f.id FROM folder f WHERE f.id = n.folderId) AS folderId, n.favorite, n.continuous, n.uid " +
             "FROM notebook n ORDER BY n.sortOrder"
     )
     fun observeSummaries(): Flow<List<NotebookSummary>>
@@ -67,6 +77,20 @@ interface NotebookDao {
 
     @Query("UPDATE notebook SET updatedAt = :now WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
+
+    // ---- Carpetas y favoritos (Etapa 24) -------------------------------------------------------
+
+    @Query("UPDATE notebook SET folderId = :folderId, updatedAt = :now WHERE id = :id")
+    suspend fun setFolder(id: Long, folderId: Long?, now: Long)
+
+    @Query("UPDATE notebook SET favorite = :favorite, updatedAt = :now WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean, now: Long)
+
+    @Query("UPDATE notebook SET continuous = :continuous, updatedAt = :now WHERE id = :id")
+    suspend fun setContinuous(id: Long, continuous: Boolean, now: Long)
+
+    @Query("SELECT id FROM notebook WHERE folderId = :folderId")
+    suspend fun idsInFolder(folderId: Long): List<Long>
 
     /** Borra el cuaderno con todas sus hojas y elementos, en orden de hijos a padre. */
     @Transaction
@@ -118,6 +142,141 @@ interface NotebookDao {
     suspend fun delete(id: Long)
 }
 
+/** Capas (Etapa 29a). */
+@Dao
+interface LayerDao {
+    @Query("SELECT * FROM layer WHERE pageId = :pageId ORDER BY sortOrder, id")
+    fun observeForPage(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LayerEntity>>
+
+    @Query("SELECT * FROM layer WHERE pageId = :pageId ORDER BY sortOrder, id")
+    suspend fun forPage(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity>
+
+    @Query("SELECT * FROM layer WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.LayerEntity?
+
+    @Query("SELECT * FROM layer WHERE uid = :uid")
+    suspend fun byUid(uid: String): com.gabi.gabnote.data.entity.LayerEntity?
+
+    @Insert
+    suspend fun insert(layer: com.gabi.gabnote.data.entity.LayerEntity): Long
+
+    @Query(
+        "UPDATE layer SET name = :name, sortOrder = :sortOrder, visible = :visible, locked = :locked, " +
+            "updatedAt = :now WHERE id = :id"
+    )
+    suspend fun update(id: Long, name: String, sortOrder: Int, visible: Boolean, locked: Boolean, now: Long)
+
+    @Query("DELETE FROM layer WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** La capa de cada elemento de la hoja (null = Principal). */
+    @Query("SELECT id, layerId FROM element WHERE pageId = :pageId")
+    suspend fun elementLayers(pageId: Long): List<ElementLayerRow>
+
+    @Query("SELECT id FROM element WHERE layerId = :layerId")
+    suspend fun elementsOf(layerId: Long): List<Long>
+
+    /** Etapa 29b: cuántas capas ocultas hay en el cuaderno (para preguntar al exportar). */
+    @Query("SELECT COUNT(*) FROM layer JOIN page ON page.id = layer.pageId WHERE page.notebookId = :notebookId AND layer.visible = 0")
+    suspend fun hiddenInNotebook(notebookId: Long): Int
+}
+
+class ElementLayerRow(val id: Long, val layerId: Long?)
+
+class ElementAudioRow(val id: Long, val audioUid: String, val audioMs: Long)
+
+/** Grabaciones de audio (Etapa 30a). */
+@Dao
+interface RecordingDao {
+    @Query("SELECT * FROM recording WHERE notebookId = :notebookId ORDER BY createdAt DESC, id DESC")
+    fun observeForNotebook(notebookId: Long): Flow<List<com.gabi.gabnote.data.entity.RecordingEntity>>
+
+    @Query("SELECT * FROM recording WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.RecordingEntity?
+
+    @Insert
+    suspend fun insert(recording: com.gabi.gabnote.data.entity.RecordingEntity): Long
+
+    @Query("DELETE FROM recording WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT file FROM recording")
+    suspend fun allFiles(): List<String>
+}
+
+/** Enlaces (Etapa 28). */
+@Dao
+interface LinkDao {
+    @Query("SELECT * FROM link WHERE pageId = :pageId ORDER BY createdAt")
+    fun observeForPage(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>>
+
+    @Query("SELECT * FROM link WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.LinkEntity?
+
+    @Query("SELECT * FROM link WHERE pageId = :pageId ORDER BY createdAt")
+    suspend fun forPage(pageId: Long): List<com.gabi.gabnote.data.entity.LinkEntity>
+
+    @Insert
+    suspend fun insert(link: com.gabi.gabnote.data.entity.LinkEntity): Long
+
+    @Query("UPDATE link SET type = :type, target = :target, updatedAt = :now WHERE id = :id")
+    suspend fun update(id: Long, type: com.gabi.gabnote.data.entity.LinkType, target: String, now: Long)
+
+    @Query("DELETE FROM link WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** Hoja (por uid) a la que lleva un enlace: su cuaderno y su id. */
+    @Query("SELECT * FROM page WHERE uid = :uid")
+    suspend fun pageByUid(uid: String): PageEntity?
+
+    @Query("SELECT * FROM notebook WHERE uid = :uid")
+    suspend fun notebookByUid(uid: String): NotebookEntity?
+}
+
+/** Plantillas propias (Etapa 26). */
+@Dao
+interface TemplateDao {
+    @Query("SELECT * FROM template ORDER BY createdAt, name")
+    fun observeAll(): Flow<List<com.gabi.gabnote.data.entity.TemplateEntity>>
+
+    @Query("SELECT * FROM template WHERE id = :id")
+    suspend fun get(id: String): com.gabi.gabnote.data.entity.TemplateEntity?
+
+    @Insert
+    suspend fun insertAll(rows: List<com.gabi.gabnote.data.entity.TemplateEntity>)
+
+    @Query("UPDATE template SET name = :name, updatedAt = :now WHERE id = :id")
+    suspend fun rename(id: String, name: String, now: Long)
+
+    @Query("DELETE FROM template WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT file FROM template")
+    suspend fun allFiles(): List<String>
+}
+
+/** Carpetas de la biblioteca (Etapa 24). */
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folder ORDER BY sortOrder, name")
+    fun observeAll(): Flow<List<com.gabi.gabnote.data.entity.FolderEntity>>
+
+    @Query("SELECT * FROM folder WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.FolderEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM folder")
+    suspend fun maxSortOrder(): Int
+
+    @Insert
+    suspend fun insert(folder: com.gabi.gabnote.data.entity.FolderEntity): Long
+
+    @Query("UPDATE folder SET name = :name, color = :color, updatedAt = :now WHERE id = :id")
+    suspend fun update(id: Long, name: String, color: Int, now: Long)
+
+    @Query("DELETE FROM folder WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
 @Dao
 interface PageDao {
     /** En orden; si dos hojas tienen la misma posición (llegadas de dos dispositivos), decide el uid. */
@@ -136,6 +295,10 @@ interface PageDao {
 
     @Insert
     suspend fun insertAll(pages: List<PageEntity>)
+
+    /** Etapa 27: la hoja continua creció. */
+    @Query("UPDATE page SET heightPt = :height, updatedAt = :now WHERE id = :id")
+    suspend fun setHeight(id: Long, height: Float, now: Long)
 
     @Query("UPDATE page SET templateId = :templateId, updatedAt = :now WHERE id = :id")
     suspend fun setTemplate(id: Long, templateId: String, now: Long)
@@ -224,6 +387,10 @@ class TextRow(
 
 @Dao
 interface ElementDao {
+    /** Etapa 30b: el momento de la grabación de cada trazo de la hoja que lo tiene. */
+    @Query("SELECT id, audioUid, audioMs FROM element WHERE pageId = :pageId AND audioUid IS NOT NULL AND audioMs IS NOT NULL")
+    suspend fun audioOfPage(pageId: Long): List<ElementAudioRow>
+
     @Query(
         "SELECT e.id, e.zIndex, x.* FROM element e JOIN text_data x ON x.elementId = e.id " +
             "WHERE e.pageId = :pageId"
@@ -350,7 +517,19 @@ interface TagDao {
 
     @Query("SELECT thumbFile FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun allThumbFiles(): List<String>
+
+    /** Todas las etiquetas, con su cuaderno y el número de su hoja (Etapa 25a, búsqueda). */
+    @Query(
+        "SELECT t.*, n.title AS notebookTitle, " +
+            "(SELECT COUNT(*) FROM page p2 WHERE p2.notebookId = p.notebookId AND " +
+            "(p2.position < p.position OR (p2.position = p.position AND p2.uid < p.uid))) + 1 AS pageNumber " +
+            "FROM tag t JOIN page p ON p.id = t.pageId JOIN notebook n ON n.id = t.notebookId ORDER BY t.name"
+    )
+    fun observeAllForSearch(): Flow<List<TagSearchRow>>
 }
+
+/** Etiqueta para la búsqueda de la biblioteca. */
+class TagSearchRow(@Embedded val tag: TagEntity, val notebookTitle: String, val pageNumber: Int)
 
 /**
  * Outbox y lápidas (Etapa 15). Se llama siempre dentro de la misma transacción que el cambio
@@ -386,8 +565,24 @@ interface SyncDao {
 
     // ---- Lo que se sube, leído por uid con los uid de sus padres ----------------------------
 
-    @Query("SELECT * FROM notebook WHERE uid IN (:uids)")
-    suspend fun notebooksByUid(uids: List<String>): List<NotebookEntity>
+    /** Con el uid de su carpeta (null si está en la raíz o la carpeta ya no existe). */
+    @Query(
+        "SELECT n.*, f.uid AS folderUid FROM notebook n LEFT JOIN folder f ON f.id = n.folderId " +
+            "WHERE n.uid IN (:uids)"
+    )
+    suspend fun notebooksByUid(uids: List<String>): List<NotebookSyncRow>
+
+    @Query("SELECT * FROM folder WHERE uid IN (:uids)")
+    suspend fun foldersByUid(uids: List<String>): List<com.gabi.gabnote.data.entity.FolderEntity>
+
+    @Query("SELECT * FROM template WHERE id IN (:ids)")
+    suspend fun templatesById(ids: List<String>): List<com.gabi.gabnote.data.entity.TemplateEntity>
+
+    @Query(
+        "SELECT l.*, p.uid AS pageUid, n.uid AS notebookUid FROM link l " +
+            "JOIN page p ON p.id = l.pageId JOIN notebook n ON n.id = p.notebookId WHERE l.uid IN (:uids)"
+    )
+    suspend fun linksByUid(uids: List<String>): List<LinkSyncRow>
 
     @Query(
         "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
@@ -396,16 +591,26 @@ interface SyncDao {
     suspend fun pagesByUid(uids: List<String>): List<PageSyncRow>
 
     @Query(
-        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid FROM element e " +
-            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId WHERE e.uid IN (:uids)"
+        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid, ly.uid AS layerUid FROM element e " +
+            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId " +
+            "LEFT JOIN layer ly ON ly.id = e.layerId WHERE e.uid IN (:uids)"
     )
     suspend fun elementsByUid(uids: List<String>): List<ElementSyncRow>
+
+    @Query(
+        "SELECT ly.*, p.uid AS pageUid, n.uid AS notebookUid FROM layer ly " +
+            "JOIN page p ON p.id = ly.pageId JOIN notebook n ON n.id = p.notebookId WHERE ly.uid IN (:uids)"
+    )
+    suspend fun layersByUid(uids: List<String>): List<LayerSyncRow>
 
     @Query(
         "SELECT t.*, p.uid AS pageUid, n.uid AS notebookUid FROM tag t " +
             "JOIN page p ON p.id = t.pageId JOIN notebook n ON n.id = t.notebookId WHERE t.uid IN (:uids)"
     )
     suspend fun tagsByUid(uids: List<String>): List<TagSyncRow>
+
+    @Query("SELECT r.*, n.uid AS notebookUid FROM recording r JOIN notebook n ON n.id = r.notebookId WHERE r.uid IN (:uids)")
+    suspend fun recordingsByUid(uids: List<String>): List<RecordingSyncRow>
 
     @Query("SELECT * FROM stroke_data WHERE elementId IN (:ids)")
     suspend fun strokeData(ids: List<Long>): List<StrokeDataEntity>
@@ -424,6 +629,12 @@ interface SyncDao {
 
     // ---- Carga inicial: todo lo que existe entra al outbox (sin pisar borrados pendientes) ----
 
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'FOLDER', uid, 'UPSERT', :now FROM folder ORDER BY id")
+    suspend fun seedFolders(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TEMPLATE', id, 'UPSERT', :now FROM template ORDER BY createdAt")
+    suspend fun seedTemplates(now: Long)
+
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'NOTEBOOK', uid, 'UPSERT', :now FROM notebook ORDER BY id")
     suspend fun seedNotebooks(now: Long)
 
@@ -435,6 +646,15 @@ interface SyncDao {
 
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TAG', uid, 'UPSERT', :now FROM tag ORDER BY id")
     suspend fun seedTags(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LINK', uid, 'UPSERT', :now FROM link ORDER BY id")
+    suspend fun seedLinks(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LAYER', uid, 'UPSERT', :now FROM layer ORDER BY id")
+    suspend fun seedLayers(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'RECORDING', uid, 'UPSERT', :now FROM recording ORDER BY id")
+    suspend fun seedRecordings(now: Long)
 
     // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
 
@@ -460,7 +680,9 @@ interface SyncDao {
     @Query(
         "SELECT (SELECT COUNT(*) FROM image_data WHERE file = :name) + " +
             "(SELECT COUNT(*) FROM tag WHERE thumbFile = :name) + " +
-            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name)"
+            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name) + " +
+            "(SELECT COUNT(*) FROM template WHERE file = :name) + " +
+            "(SELECT COUNT(*) FROM recording WHERE file = :name)"
     )
     suspend fun fileReferences(name: String): Int
 
@@ -470,6 +692,12 @@ interface SyncDao {
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TAGS', thumbFile, :now FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun seedTagFiles(now: Long)
 
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TEMPLATES', file, :now FROM template")
+    suspend fun seedTemplateFiles(now: Long)
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'RECORDINGS', file, :now FROM recording")
+    suspend fun seedRecordingFiles(now: Long)
+
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'PDF', pdfFile, :now FROM notebook WHERE pdfFile IS NOT NULL")
     suspend fun seedPdfFiles(now: Long)
 
@@ -478,22 +706,43 @@ interface SyncDao {
         seedMediaFiles(now)
         seedTagFiles(now)
         seedPdfFiles(now)
+        seedTemplateFiles(now)
+        seedRecordingFiles(now)
     }
 
     @Transaction
     suspend fun seedAll(now: Long) {
+        // Las carpetas primero: un cuaderno que llega a otro dispositivo espera a su carpeta.
+        seedFolders(now)
+        seedTemplates(now)
         seedNotebooks(now)
         seedPages(now)
+        // Las capas antes que los elementos: un elemento que llega espera a su capa.
+        seedLayers(now)
         seedElements(now)
         seedTags(now)
+        seedLinks(now)
+        seedRecordings(now)
     }
 }
+
+/** Cuaderno con el uid de su carpeta, para subirlo (Etapa 24). */
+class NotebookSyncRow(@Embedded val notebook: NotebookEntity, val folderUid: String?)
+
+/** Enlace con los uid de su hoja y su cuaderno, para subirlo (Etapa 28). */
+class LinkSyncRow(@Embedded val link: com.gabi.gabnote.data.entity.LinkEntity, val pageUid: String, val notebookUid: String)
 
 /** Hoja con el uid de su cuaderno, para subirla. */
 class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)
 
-/** Elemento con los uid de su hoja y su cuaderno, para subirlo. */
-class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String)
+/** Elemento con los uid de su hoja, su cuaderno y su capa (null = Principal), para subirlo. */
+class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String, val layerUid: String?)
+
+/** Capa con los uid de su hoja y su cuaderno, para subirla (Etapa 29a). */
+class LayerSyncRow(@Embedded val layer: com.gabi.gabnote.data.entity.LayerEntity, val pageUid: String, val notebookUid: String)
+
+/** Grabación con el uid de su cuaderno, para subirla (Etapa 30a). */
+class RecordingSyncRow(@Embedded val recording: com.gabi.gabnote.data.entity.RecordingEntity, val notebookUid: String)
 
 /** Etiqueta con los uid de su hoja y su cuaderno, para subirla. */
 class TagSyncRow(@Embedded val tag: TagEntity, val pageUid: String, val notebookUid: String)

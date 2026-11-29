@@ -33,6 +33,97 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /** Etapa 29a: capas de la hoja, de abajo arriba (las ocultas no se dibujan). */
+    var layers: List<LayerInfo> = listOf(LayerInfo.DEFAULT_PRINCIPAL)
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /**
+     * Etapa 30b: lo que suena. Los trazos de esa grabación que todavía no suenan se ven tenues y
+     * los que acaban de sonar, con un resaltado amarillo. Solo se redibuja cuando algún trazo
+     * cambia de estado (no a cada avance del reproductor).
+     */
+    var audio: AudioPlayback? = null
+        set(value) {
+            val before = audioState(field)
+            field = value
+            if (audioState(value) != before) invalidate()
+        }
+
+    /** Cuántos trazos de la grabación ya sonaron y cuántos dejaron de estar resaltados. */
+    private fun audioState(a: AudioPlayback?): Triple<String, Int, Int>? {
+        val doc = document ?: return null
+        if (a == null) return null
+        var played = 0
+        var done = 0
+        for (s in doc.audioOf.values) if (s.uid == a.uid) {
+            if (s.ms <= a.positionMs) played++
+            if (s.ms <= a.positionMs - LIT_MS) done++
+        }
+        return Triple(a.uid, played, done)
+    }
+
+    /** 0 = normal, 1 = todavía no suena (tenue), 2 = acaba de sonar (resaltado). */
+    private fun audioClass(doc: PageDocument, item: InkItem): Int {
+        val a = audio ?: return 0
+        val s = doc.audioOf[item.id] ?: return 0
+        if (s.uid != a.uid) return 0
+        return when {
+            s.ms > a.positionMs -> 1
+            s.ms > a.positionMs - LIT_MS -> 2
+            else -> 0
+        }
+    }
+
+    private val audioHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFD54F }
+    private val haloRect = RectF()
+
+    /** Etapa 28: enlaces de la hoja (zona con subrayado suave y 🔗). */
+    var links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    private val linkLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x993F51B5.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 4f
+    }
+    private val linkIcon = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 34f; textAlign = Paint.Align.LEFT }
+
+    private fun drawLinks(canvas: Canvas, matrix: Matrix) {
+        if (links.isEmpty()) return
+        canvas.save()
+        canvas.concat(matrix)
+        for (l in links) {
+            canvas.drawLine(l.left, l.bottom + 6f, l.right, l.bottom + 6f, linkLine)
+            canvas.drawText("🔗", l.right + 4f, l.top + 30f, linkIcon)
+        }
+        canvas.restore()
+    }
+
+    /** Etapa 27: alto de la hoja (la hoja continua crece). */
+    var pageHeight: Float = PageSize.HEIGHT
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Etapa 26: imagen de la plantilla propia de la hoja (encima del papel, debajo de todo lo demás). */
+    var templateImage: android.graphics.Bitmap? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            invalidate()
+        }
+
     var document: PageDocument? = null
         set(value) {
             field = value
@@ -215,33 +306,48 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     override fun onDraw(canvas: Canvas) {
         val base = frozen ?: viewport.pageToScreen
         // El papel: blanco dentro de la hoja; fuera queda el fondo gris del lienzo.
-        pageScreenRect.set(PageSize.rect)
+        pageScreenRect.set(0f, 0f, PageSize.WIDTH, pageHeight)
         base.mapRect(pageScreenRect)
         canvas.drawRect(pageScreenRect, paperPaint)
         drawPdf(canvas, base, sharp = frozen == null)
-        templateRenderer.draw(canvas, template, base, width, height)
+        templateRenderer.draw(canvas, template, base, width, height, pageHeight)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, base, pageHeight) }
         val doc = document
         if (doc != null) {
             combined.set(selectionTransform)
             combined.postConcat(base)
             drawPage(canvas, doc, base, preview = true)
         }
+        drawLinks(canvas, base)
         magnifier?.takeIf { it.active }?.let { drawMagnifier(canvas, it, doc) }
         if (eraserRadius > 0f) canvas.drawCircle(eraserX, eraserY, eraserRadius, eraserPaint)
     }
 
     /** Dibuja todas las capas de la hoja con la matriz [base] (pantalla o ventana de la lupa). */
     fun drawPage(canvas: Canvas, doc: PageDocument, base: Matrix, preview: Boolean = false) {
-        val items = doc.items
+        // Etapa 27: solo lo que está a la vista (en una hoja continua puede haber mucho más abajo).
+        canvas.getClipBounds(clipScreen)
+        visiblePage.set(clipScreen)
+        base.invert(baseInverse)
+        baseInverse.mapRect(visiblePage)
+        visiblePage.inset(-CULL_MARGIN, -CULL_MARGIN)
+        val visibleItems = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
+        // Etapa 29a: capa por capa, de abajo arriba; dentro de cada una, el orden de siempre.
+        for (group in LayerInfo.visibleGroups(visibleItems, layers) { doc.layerKey(it) }) drawGroup(canvas, doc, group, base, preview)
+    }
+
+    private fun drawGroup(canvas: Canvas, doc: PageDocument, items: List<PageItem>, base: Matrix, preview: Boolean) {
         fun matrixOf(item: PageItem) = if (preview && item.id in movingIds) combined else base
         for (item in items) if (item is ImageItem) drawImage(canvas, item, matrixOf(item))
+        // Etapa 30b: lo que acaba de sonar, con un resaltado debajo.
+        if (audio != null) for (item in items) if (item is InkItem && audioClass(doc, item) == 2) drawHalo(canvas, item, matrixOf(item))
         // Sobre una página PDF el resaltador se mezcla "multiplicando": tiñe el papel pero el
         // texto impreso de abajo queda negro y nítido, como un resaltador de verdad.
         val multiply = pdf != null && pdfPage != null && items.any { it is InkItem && it.pen.isHighlighter }
         if (multiply) canvas.saveLayer(null, HighlighterBlend.paint)
-        for (item in items) if (item is InkItem && item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        drawInks(canvas, doc, items.filter { it is InkItem && it.pen.isHighlighter }, ::matrixOf)
         if (multiply) canvas.restore()
-        for (item in items) if (item is InkItem && !item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        drawInks(canvas, doc, items.filter { it is InkItem && !it.pen.isHighlighter }, ::matrixOf)
         for (item in items) if (item is TextItem) drawText(canvas, item, matrixOf(item))
         for (item in items) if (item is TapeItem) {
             canvas.save()
@@ -249,6 +355,40 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             Tapes.draw(canvas, item, covered = item.id !in revealedTapes)
             canvas.restore()
         }
+    }
+
+    /** Trazos en orden; con audio, los que todavía no suenan van juntos en una capa tenue. */
+    private fun drawInks(canvas: Canvas, doc: PageDocument, inks: List<PageItem>, matrixOf: (PageItem) -> Matrix) {
+        if (audio == null) {
+            for (item in inks) drawStroke(canvas, item as InkItem, matrixOf(item))
+            return
+        }
+        val (later, now) = inks.partition { audioClass(doc, it as InkItem) == 1 }
+        for (item in now) drawStroke(canvas, item as InkItem, matrixOf(item))
+        if (later.isEmpty()) return
+        canvas.saveLayerAlpha(null, FADED_ALPHA)
+        for (item in later) drawStroke(canvas, item as InkItem, matrixOf(item))
+        canvas.restore()
+    }
+
+    private fun drawHalo(canvas: Canvas, item: InkItem, matrix: Matrix) {
+        val b = item.bounds ?: return
+        haloRect.set(b.xMin - HALO_PAD, b.yMin - HALO_PAD, b.xMax + HALO_PAD, b.yMax + HALO_PAD)
+        canvas.save()
+        canvas.concat(matrix)
+        canvas.drawRoundRect(haloRect, HALO_PAD, HALO_PAD, audioHalo)
+        canvas.restore()
+    }
+
+    private val clipScreen = Rect()
+    private val visiblePage = RectF()
+    private val baseInverse = Matrix()
+
+    private fun isVisible(item: PageItem): Boolean = when (item) {
+        is InkItem -> item.bounds?.let {
+            it.xMax >= visiblePage.left && it.xMin <= visiblePage.right && it.yMax >= visiblePage.top && it.yMin <= visiblePage.bottom
+        } ?: false
+        else -> item.boundsRect()?.let { RectF.intersects(it, visiblePage) } ?: true
     }
 
     private fun drawImage(canvas: Canvas, item: ImageItem, matrix: Matrix) {
@@ -285,21 +425,19 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.restore()
     }
 
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
-
     private fun drawText(canvas: Canvas, item: TextItem, matrix: Matrix) {
-        textPaint.typeface = TextFonts.typeface(context, item.font)
-        textPaint.textSize = item.size
-        textPaint.color = item.color
-        canvas.save()
-        canvas.concat(matrix)
-        canvas.translate(item.cx, item.cy)
-        canvas.rotate(item.rotation)
-        // Caja centrada: la línea base queda donde corresponde según la fuente.
-        val m = textPaint.fontMetrics
-        canvas.drawText(item.text, -item.w / 2, -item.h / 2 - m.ascent, textPaint)
-        canvas.restore()
+        // Etapa 22: el cuadro que se está editando lo dibuja su EditText.
+        if (item.id == hiddenTextId) return
+        TextRender.draw(canvas, context, item, matrix, cached = true)
     }
+
+    /** Cuadro de texto que se está editando (no se dibuja aquí), o -1. */
+    var hiddenTextId: Long = -1
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
 
     /** Recuadro de la zona ampliada y la ventana con la hoja a mayor tamaño. */
     private fun drawMagnifier(canvas: Canvas, lens: Magnifier, doc: PageDocument?) {
@@ -314,9 +452,20 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.clipRect(w)
         canvas.drawColor(Color.WHITE)
         drawPdf(canvas, lens.pageToWindow, sharp = false)
-        templateRenderer.draw(canvas, template, lens.pageToWindow, width, height)
+        templateRenderer.draw(canvas, template, lens.pageToWindow, width, height, pageHeight)
+        templateImage?.let { templateRenderer.drawImage(canvas, it, lens.pageToWindow, pageHeight) }
         if (doc != null) drawPage(canvas, doc, lens.pageToWindow)
         canvas.restore()
         canvas.drawRoundRect(w, radius, radius, lensBorder)
+    }
+
+    private companion object {
+        /** Margen (unidades de la hoja) para no cortar el borde de lo que asoma. */
+        const val CULL_MARGIN = 40f
+
+        /** Etapa 30b: un trazo queda resaltado 1.5 s después de sonar; los que faltan, al 25 %. */
+        const val LIT_MS = 1_500L
+        const val FADED_ALPHA = 64
+        const val HALO_PAD = 10f
     }
 }

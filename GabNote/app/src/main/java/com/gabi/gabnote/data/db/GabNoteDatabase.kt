@@ -28,6 +28,12 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
 @Database(
     entities = [
         NotebookEntity::class,
+        com.gabi.gabnote.data.entity.FolderEntity::class,
+        com.gabi.gabnote.data.entity.PageTextEntity::class,
+        com.gabi.gabnote.data.entity.TemplateEntity::class,
+        com.gabi.gabnote.data.entity.LinkEntity::class,
+        com.gabi.gabnote.data.entity.LayerEntity::class,
+        com.gabi.gabnote.data.entity.RecordingEntity::class,
         PageEntity::class,
         ElementEntity::class,
         StrokeDataEntity::class,
@@ -41,7 +47,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         SyncInboxEntity::class,
         SyncStateEntity::class,
     ],
-    version = 7,
+    version = GabNoteDatabase.VERSION,
     exportSchema = true,
     // v2 (Etapa 6) solo agrega tablas: Room migra solo, sin tocar lo ya guardado.
     // v3 (Etapa 7) agrega la tabla de textos.
@@ -49,12 +55,30 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
     // v5 (Etapa 15) es manual: MIGRATION_4_5 (uid, position REAL, outbox y lápidas).
     // v6 (Etapa 17) solo agrega la tabla file_outbox.
     // v7 (Etapa 18) solo agrega sync_inbox y sync_state.
+    // v8 (Etapa 22) agrega boxWidth y bold a text_data (0 en los textos embellecidos de antes).
+    // v9 (Etapa 24) agrega la tabla folder y notebook.folderId/favorite (null y 0 en lo de antes).
+    // v10 (Etapa 25b) agrega la tabla FTS4 page_text (vacía: se llena sola en segundo plano).
+    // v11 (Etapa 26) agrega la tabla template (plantillas propias).
+    // v12 (Etapa 27) agrega notebook.continuous (0 en lo de antes).
+    // v13 (Etapa 28) agrega la tabla link (enlaces).
+    // v14 (Etapa 29a) agrega la tabla layer y element.layerId (null = capa Principal: todo lo de antes).
+    // v15 (Etapa 30a) agrega la tabla recording (grabaciones de audio).
+    // v16 (Etapa 30b) agrega element.audioUid/audioMs (null en lo de antes y en lo escrito sin grabar).
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
+        AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12),
+        AutoMigration(from = 12, to = 13),
+        AutoMigration(from = 13, to = 14),
+        AutoMigration(from = 14, to = 15),
+        AutoMigration(from = 15, to = 16),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -64,8 +88,18 @@ abstract class GabNoteDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun syncDao(): SyncDao
     abstract fun syncApplyDao(): SyncApplyDao
+    abstract fun restoreDao(): com.gabi.gabnote.data.dao.RestoreDao
+    abstract fun folderDao(): com.gabi.gabnote.data.dao.FolderDao
+    abstract fun pageTextDao(): com.gabi.gabnote.data.dao.PageTextDao
+    abstract fun templateDao(): com.gabi.gabnote.data.dao.TemplateDao
+    abstract fun linkDao(): com.gabi.gabnote.data.dao.LinkDao
+    abstract fun layerDao(): com.gabi.gabnote.data.dao.LayerDao
+    abstract fun recordingDao(): com.gabi.gabnote.data.dao.RecordingDao
 
     companion object {
+        /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
+        const val VERSION = 16
+
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")
                 .addMigrations(MIGRATION_4_5)

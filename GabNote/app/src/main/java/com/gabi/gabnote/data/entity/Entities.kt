@@ -24,6 +24,50 @@ data class NotebookEntity(
     @ColumnInfo(defaultValue = "NULL") val pdfFile: String? = null,
     /** Id global para sincronizar (Etapa 15). */
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+    /** Etapa 24: carpeta donde está (null = raíz). Sin llave foránea: una carpeta borrada = raíz. */
+    @ColumnInfo(defaultValue = "NULL", index = true) val folderId: Long? = null,
+    /** Etapa 24: marcado con estrella (va arriba de todo). */
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    /** Etapa 27: "Hoja continua": cada hoja crece hacia abajo al escribir cerca del borde. */
+    @ColumnInfo(defaultValue = "0") val continuous: Boolean = false,
+)
+
+/**
+ * Plantilla propia (Etapa 26): una imagen (o una página de un PDF ya convertida a imagen) en
+ * filesDir/templates. [id] es un UUID: es lo que guarda page.templateId como "img:<id>" y lo que
+ * conoce la nube. [width]/[height] en píxeles de la imagen.
+ */
+@Entity(tableName = "template")
+data class TemplateEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val file: String,
+    val width: Int,
+    val height: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+) {
+    val templateId: String get() = "$PREFIX$id"
+
+    companion object {
+        const val PREFIX = "img:"
+
+        /** "img:<id>" → <id>; null si es un formato de los de siempre. */
+        fun idOf(templateId: String?): String? = templateId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
+    }
+}
+
+/** Carpeta de la biblioteca (Etapa 24): un solo nivel, con nombre y color. */
+@Entity(tableName = "folder", indices = [Index(value = ["uid"], unique = true)])
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Color en ARGB. */
+    val color: Int,
+    val sortOrder: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 /** Hoja de un cuaderno. El tamaño está en unidades de la hoja, no en píxeles de pantalla. */
@@ -90,6 +134,63 @@ data class ElementEntity(
     val bottom: Float,
     val createdAt: Long,
     /** Id global para sincronizar (Etapa 15). */
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+    /** Etapa 29a: su capa (id de [LayerEntity]); null = la capa "Principal" de su hoja. */
+    @ColumnInfo(defaultValue = "NULL") val layerId: Long? = null,
+    /** Etapa 30b: grabación (uid) durante la que se hizo el trazo, y en qué momento (ms). */
+    @ColumnInfo(defaultValue = "NULL") val audioUid: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val audioMs: Long? = null,
+)
+
+/**
+ * Capa de una hoja (Etapa 29a). Se dibujan de menor a mayor [sortOrder]. La "Principal" (la de lo
+ * que había antes y la que tiene toda hoja) puede no tener fila hasta que se cambia; su uid se
+ * calcula a partir del de la hoja ([principalUid]) para que todos los dispositivos usen el mismo.
+ */
+@Entity(
+    tableName = "layer",
+    foreignKeys = [
+        ForeignKey(entity = PageEntity::class, parentColumns = ["id"], childColumns = ["pageId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("pageId"), Index(value = ["uid"], unique = true)],
+)
+data class LayerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pageId: Long,
+    val name: String,
+    val sortOrder: Int,
+    val visible: Boolean,
+    val locked: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+) {
+    companion object {
+        const val PRINCIPAL_NAME = "Principal"
+
+        /** Uid de la capa Principal de la hoja [pageUid]: el mismo en todos los dispositivos. */
+        fun principalUid(pageUid: String): String =
+            java.util.UUID.nameUUIDFromBytes("gabnote-capa-principal:$pageUid".toByteArray()).toString()
+    }
+}
+
+/**
+ * Grabación de audio de un cuaderno (Etapa 30a). [file] es el nombre del .m4a (AAC) en
+ * filesDir/recordings y en la nube (tipo "recordings"). No se edita: se crea y se borra.
+ */
+@Entity(
+    tableName = "recording",
+    foreignKeys = [
+        ForeignKey(entity = NotebookEntity::class, parentColumns = ["id"], childColumns = ["notebookId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("notebookId"), Index(value = ["uid"], unique = true)],
+)
+data class RecordingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val notebookId: Long,
+    val file: String,
+    val durationMs: Long,
+    val createdAt: Long,
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
@@ -203,7 +304,40 @@ data class TagEntity(
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
-/** Detalle de un texto embellecido: una línea con fuente manuscrita. */
+/** Adónde lleva un enlace (Etapa 28). */
+enum class LinkType { PAGE, NOTEBOOK, URL }
+
+/**
+ * Enlace (Etapa 28): una zona de una hoja ([left]..[bottom], en unidades de la hoja) que lleva a
+ * otra hoja, a otro cuaderno o a una página web. [target] es el uid de la hoja o del cuaderno, o
+ * la dirección web. Se puede editar (gana el cambio más reciente).
+ */
+@Entity(
+    tableName = "link",
+    foreignKeys = [
+        ForeignKey(entity = PageEntity::class, parentColumns = ["id"], childColumns = ["pageId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("pageId"), Index(value = ["uid"], unique = true)],
+)
+data class LinkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pageId: Long,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val type: LinkType,
+    val target: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+)
+
+/**
+ * Detalle de un texto: una línea embellecida con fuente manuscrita ([boxWidth] = 0) o, desde la
+ * Etapa 22, un cuadro de texto escrito con teclado ([boxWidth] > 0: ancho del cuadro, en el que
+ * el texto se parte en líneas). [width]/[height] son siempre la caja medida.
+ */
 @Entity(
     tableName = "text_data",
     foreignKeys = [
@@ -218,7 +352,7 @@ data class TagEntity(
 data class TextDataEntity(
     @PrimaryKey val elementId: Long,
     val text: String,
-    /** Índice de la fuente en TextFonts (0 = Caveat, 1 = Patrick Hand). */
+    /** Índice de la fuente en TextFonts (0 = Caveat, 1 = Patrick Hand, 2 = la del sistema). */
     val font: Int,
     val colorArgb: Int,
     val centerX: Float,
@@ -227,12 +361,16 @@ data class TextDataEntity(
     val rotation: Float,
     val width: Float,
     val height: Float,
+    /** Etapa 22: ancho del cuadro de texto; 0 en los textos embellecidos de antes. */
+    @ColumnInfo(defaultValue = "0") val boxWidth: Float = 0f,
+    /** Etapa 22: negrita. */
+    @ColumnInfo(defaultValue = "0") val bold: Boolean = false,
 )
 
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK, LAYER, RECORDING }
 
 enum class SyncOp { UPSERT, DELETE }
 
@@ -288,4 +426,22 @@ data class TombstoneEntity(
     @PrimaryKey val uid: String,
     val kind: SyncKind,
     val deletedAt: Long,
+)
+
+/**
+ * Lo escrito a mano en una hoja, ya reconocido (Etapa 25b), para buscar. Tabla FTS4: el rowid
+ * es el id de la hoja. unicode61 ignora tildes y mayúsculas. [updatedAt] es el de la hoja cuando
+ * se leyó: si la hoja cambió, se vuelve a leer. [segments] (JSON, no se busca en él) guarda cada
+ * línea reconocida con su caja en la hoja, para marcar dónde está la palabra.
+ */
+@androidx.room.Fts4(
+    tokenizer = androidx.room.FtsOptions.TOKENIZER_UNICODE61,
+    notIndexed = ["updatedAt", "segments"],
+)
+@Entity(tableName = "page_text")
+data class PageTextEntity(
+    @PrimaryKey @ColumnInfo(name = "rowid") val pageId: Long,
+    val text: String,
+    val updatedAt: Long,
+    val segments: String,
 )

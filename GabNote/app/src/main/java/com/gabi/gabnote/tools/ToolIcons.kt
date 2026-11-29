@@ -26,12 +26,13 @@ enum class ToolIcon(val emoji: String, val label: String) {
     STICKERS("😀", "Stickers"),
     TAPE("🩹", "Cinta"),
     TAGS("🏷️", "Etiquetas"),
+    TEXT("🔤", "Texto"),
 
     // Utilidades
     RULER("📏", "Regla"),
     MAGNIFIER("🔍", "Lupa"),
     LASER("🔴", "Láser"),
-    PDF("📄", "Exportar PDF"),
+    PDF("📤", "Exportar o compartir"),
     UNDO("↩️", "Deshacer"),
     REDO("↪️", "Rehacer"),
 
@@ -54,6 +55,10 @@ enum class ToolIcon(val emoji: String, val label: String) {
 
     // Menú de lo seleccionado
     COPY("📋", "Copiar"),
+    DUPLICATE("👥", "Duplicar"),
+    LINK("🔗", "Enlazar"),
+    MOVE_LAYER("🗂️", "Mover a capa"),
+    PASTE("📥", "Pegar"),
     DELETE("🗑️", "Borrar"),
     CROP("✂️", "Recortar"),
 

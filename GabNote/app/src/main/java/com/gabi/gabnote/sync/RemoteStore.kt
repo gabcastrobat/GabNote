@@ -26,7 +26,7 @@ interface RemoteStore {
 }
 
 /** Carpeta del archivo en la nube (igual que en filesDir). */
-enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf") }
+enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf"), TEMPLATES("templates"), RECORDINGS("recordings") }
 
 /** Problemas al hablar con la nube. */
 sealed class RemoteException(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -51,10 +51,86 @@ data class PushBatch(
     val elements: List<ElementDto> = emptyList(),
     val tags: List<TagDto> = emptyList(),
     val deletes: List<DeleteDto> = emptyList(),
+    /** Etapa 24. */
+    val folders: List<FolderDto> = emptyList(),
+    /** Etapa 26. */
+    val templates: List<TemplateDto> = emptyList(),
+    /** Etapa 28. */
+    val links: List<LinkDto> = emptyList(),
+    /** Etapa 29a. */
+    val layers: List<LayerDto> = emptyList(),
+    /** Etapa 30a. */
+    val recordings: List<RecordingDto> = emptyList(),
 ) {
-    fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() && deletes.isEmpty()
-    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size
+    fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
+        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty() && layers.isEmpty() &&
+        recordings.isEmpty()
+    val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size +
+        templates.size + links.size + layers.size + recordings.size
 }
+
+/** Grabación de audio de un cuaderno (Etapa 30a). [file]: el .m4a en el bucket (tipo "recordings"). */
+@Serializable
+data class RecordingDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    val file: String,
+    @SerialName("duration_ms") val durationMs: Long,
+    @SerialName("created_at") val createdAt: Long,
+)
+
+/** Capa de una hoja (Etapa 29a). */
+@Serializable
+data class LayerDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    @SerialName("page_uid") val pageUid: String,
+    val name: String,
+    @SerialName("sort_order") val sortOrder: Int,
+    val visible: Boolean = true,
+    val locked: Boolean = false,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
+
+/** Enlace (Etapa 28). [type]: PAGE, NOTEBOOK o URL; [target]: uid de la hoja o del cuaderno, o la dirección. */
+@Serializable
+data class LinkDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    @SerialName("page_uid") val pageUid: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val type: String,
+    val target: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
+
+/** Plantilla propia (Etapa 26). [file]: nombre de su imagen en el bucket (tipo "templates"). */
+@Serializable
+data class TemplateDto(
+    val uid: String,
+    val name: String,
+    val file: String,
+    val width: Int,
+    val height: Int,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
+
+/** Carpeta de la biblioteca (Etapa 24). */
+@Serializable
+data class FolderDto(
+    val uid: String,
+    val name: String,
+    val color: Int,
+    @SerialName("sort_order") val sortOrder: Int,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long,
+)
 
 @Serializable
 data class PushResult(val written: Int = 0, val skipped: List<String> = emptyList())
@@ -68,6 +144,11 @@ data class NotebookDto(
     @SerialName("pdf_file") val pdfFile: String?,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long,
+    /** Etapa 24: uid de su carpeta (null = raíz) y estrella. */
+    @SerialName("folder_uid") val folderUid: String? = null,
+    val favorite: Boolean = false,
+    /** Etapa 27: hoja continua. */
+    val continuous: Boolean = false,
 )
 
 @Serializable
@@ -100,6 +181,11 @@ data class ElementDto(
     @SerialName("created_at") val createdAt: Long,
     val data: JsonObject,
     @SerialName("inputs_b64") val inputsB64: String? = null,
+    /** Etapa 29a: uid de su capa; null = la Principal de su hoja. */
+    @SerialName("layer_uid") val layerUid: String? = null,
+    /** Etapa 30b: grabación y momento (ms) en que se hizo el trazo. */
+    @SerialName("audio_uid") val audioUid: String? = null,
+    @SerialName("audio_ms") val audioMs: Long? = null,
 )
 
 @Serializable

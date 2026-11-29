@@ -3,6 +3,7 @@ package com.gabi.gabnote.sync
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
@@ -86,7 +87,12 @@ class NeonRemoteStore(
         val url = signed.url ?: throw RemoteException.Server(500, signed.error ?: "sin URL de subida")
         val type = ContentType.parse(signed.headers?.get("content-type") ?: "application/octet-stream")
         val response = network {
-            http.put(url) { setBody(FileContent(file, type)) }
+            http.put(url) {
+                // Etapa 30a: una grabación larga tarda más que el tope general; lo que corta una
+                // transferencia trabada es el tope sin datos (socketTimeout).
+                timeout { requestTimeoutMillis = FILE_TIMEOUT_MS }
+                setBody(FileContent(file, type))
+            }
         }
         check(response)
         return true
@@ -100,7 +106,7 @@ class NeonRemoteStore(
         val temp = File(target.parentFile, ".bajando-${target.name}")
         try {
             network {
-                http.prepareGet(url).execute { response ->
+                http.prepareGet(url) { timeout { requestTimeoutMillis = FILE_TIMEOUT_MS } }.execute { response ->
                     check(response)
                     val channel = response.bodyAsChannel()
                     val buffer = ByteArray(64 * 1024)
@@ -200,6 +206,9 @@ class NeonRemoteStore(
     }
 
     companion object {
+        /** Tope total de una subida o bajada de archivo (30 min). */
+        const val FILE_TIMEOUT_MS = 30L * 60 * 1000
+
         /** Un cliente para toda la app (Auth, Data API, Function y archivos). */
         fun httpClient(): HttpClient = HttpClient(OkHttp) {
             expectSuccess = false

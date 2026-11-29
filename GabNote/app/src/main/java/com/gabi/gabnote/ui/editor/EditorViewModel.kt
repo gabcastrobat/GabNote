@@ -15,6 +15,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
+import java.io.File
 import com.gabi.gabnote.canvas.ImageItem
 import com.gabi.gabnote.canvas.InkItem
 import com.gabi.gabnote.canvas.PageItem
@@ -45,6 +46,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -107,6 +113,397 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
+    // ---- Grabaciones (Etapa 30a) -----------------------------------------------------------------
+
+    /** Grabaciones del cuaderno, la más nueva primero. */
+    var recordings by mutableStateOf<List<com.gabi.gabnote.data.entity.RecordingEntity>>(emptyList())
+        private set
+    private var recordingsJob: Job? = null
+
+    val player = com.gabi.gabnote.audio.RecordingPlayer(app, viewModelScope)
+
+    init {
+        // Avisos del servicio de grabación (guardada, muy corta, sin micrófono…).
+        viewModelScope.launch { com.gabi.gabnote.audio.Recorder.events.collect { message = it } }
+    }
+
+    /** ⏺ Grabar en este cuaderno (el permiso del micrófono ya está dado). */
+    fun startRecording() {
+        val id = notebookId ?: return
+        if (com.gabi.gabnote.audio.Recorder.active.value != null) return
+        player.pause()
+        com.gabi.gabnote.audio.Recorder.start(getApplication(), id, notebookTitle)
+    }
+
+    fun stopRecording() = com.gabi.gabnote.audio.Recorder.stop(getApplication())
+
+    fun playRecording(rec: com.gabi.gabnote.data.entity.RecordingEntity) {
+        player.toggle(rec)?.let { message = it }
+    }
+
+    /** Borra la grabación aquí, en la nube y en el otro dispositivo. No se puede deshacer. */
+    fun deleteRecording(rec: com.gabi.gabnote.data.entity.RecordingEntity) {
+        player.closeIf(rec.id)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val file = repository.deleteRecording(rec.id) ?: return@launch
+            withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.RecordingFiles.file(app, file).delete() }
+            message = "Grabación borrada"
+        }
+    }
+
+    // ---- Trazos con audio (Etapa 30b) ------------------------------------------------------------
+
+    /** Mientras se graba este cuaderno: la grabación y el momento actual (para los trazos nuevos). */
+    private val audioClock: () -> com.gabi.gabnote.canvas.AudioStamp? = {
+        val a = com.gabi.gabnote.audio.Recorder.active.value
+        if (a != null && a.notebookId == notebookId) {
+            com.gabi.gabnote.canvas.AudioStamp(a.uid, android.os.SystemClock.elapsedRealtime() - a.startedAt)
+        } else {
+            null
+        }
+    }
+
+    /** Lo que suena ahora (para resaltar los trazos): grabación abierta y posición. */
+    val audioPlayback: com.gabi.gabnote.canvas.AudioPlayback?
+        get() {
+            val id = player.currentId ?: return null
+            val rec = recordings.firstOrNull { it.id == id } ?: return null
+            return com.gabi.gabnote.canvas.AudioPlayback(rec.uid, player.positionMs)
+        }
+
+    /**
+     * Toque con el dedo en un trazo con audio: con el reproductor abierto, salta a ese momento
+     * (abre su grabación si era otra). Devuelve false si no hizo nada (el toque sigue su camino).
+     */
+    fun seekToStroke(stamp: com.gabi.gabnote.canvas.AudioStamp): Boolean {
+        if (player.currentId == null && player.downloadingId == null) return false
+        val rec = recordings.firstOrNull { it.uid == stamp.uid } ?: return false
+        player.playAt(rec, stamp.ms)?.let { message = it }
+        return true
+    }
+
+    // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
+
+    /** Capas de la hoja actual, de abajo arriba (siempre está la Principal). */
+    var layers by mutableStateOf(listOf(com.gabi.gabnote.canvas.LayerInfo.DEFAULT_PRINCIPAL))
+        private set
+
+    /** Capa donde se dibuja (null = Principal). */
+    var activeLayer by mutableStateOf<Long?>(null)
+        private set
+
+    val activeLayerInfo: com.gabi.gabnote.canvas.LayerInfo?
+        get() = layers.firstOrNull { it.key == activeLayer }
+
+    /** La capa activa está oculta o bloqueada. */
+    val activeLayerBlocked: Boolean get() = activeLayerInfo?.editable == false
+
+    init {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { currentPage?.let { it.id to it.uid } }
+                .flatMapLatest { p ->
+                    if (p == null) kotlinx.coroutines.flow.flowOf(listOf(com.gabi.gabnote.canvas.LayerInfo.DEFAULT_PRINCIPAL))
+                    else kotlinx.coroutines.flow.flow {
+                        repository.observeLayers(p.first).collect { emit(com.gabi.gabnote.canvas.LayerInfo.of(it, p.second)) }
+                    }
+                }
+                .collect { list ->
+                    layers = list
+                    // La capa activa ya no está (otra hoja, o se borró): de vuelta a la Principal.
+                    if (list.none { it.key == activeLayer }) activeLayer = null
+                    document?.let(::configureLayers)
+                }
+        }
+    }
+
+    /** Lo que la hoja necesita saber de las capas: dónde va lo nuevo y qué se puede tocar. */
+    private fun configureLayers(doc: PageDocument) {
+        doc.activeLayer = activeLayer
+        val byKey = layers.associateBy { it.key }
+        val principal = byKey[null]
+        doc.editable = { item -> (byKey[doc.layerKey(item)] ?: principal)?.editable != false }
+    }
+
+    fun selectLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        activeLayer = info.key
+        document?.let(::configureLayers)
+        if (!info.editable) message = if (!info.visible) "Esa capa está oculta: muéstrala para dibujar en ella" else "Esa capa está bloqueada"
+    }
+
+    fun addLayer() {
+        val nb = notebookId ?: return
+        val page = currentPage ?: return
+        val order = (layers.maxOfOrNull { it.order } ?: 0) + 1
+        val name = "Capa ${layers.size + 1}"
+        viewModelScope.launch {
+            val id = repository.addLayer(nb, page.id, name, order)
+            activeLayer = id
+            document?.let(::configureLayers)
+        }
+    }
+
+    private fun saveLayer(info: com.gabi.gabnote.canvas.LayerInfo, name: String = info.name, order: Int = info.order,
+                          visible: Boolean = info.visible, locked: Boolean = info.locked) {
+        val page = currentPage ?: return
+        // rowId null solo en la Principal sin fila: el repositorio la crea.
+        repository.updateLayer(page.id, info.rowId, name, order, visible, locked)
+    }
+
+    fun renameLayer(info: com.gabi.gabnote.canvas.LayerInfo, name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) saveLayer(info, name = clean)
+    }
+
+    fun toggleLayerVisible(info: com.gabi.gabnote.canvas.LayerInfo) = saveLayer(info, visible = !info.visible)
+
+    fun toggleLayerLocked(info: com.gabi.gabnote.canvas.LayerInfo) = saveLayer(info, locked = !info.locked)
+
+    /** Sube ([up]) o baja la capa un lugar: intercambia el orden con la vecina. */
+    fun moveLayer(info: com.gabi.gabnote.canvas.LayerInfo, up: Boolean) {
+        val i = layers.indexOf(info)
+        val j = if (up) i + 1 else i - 1
+        val other = layers.getOrNull(j) ?: return
+        // Órdenes distintos aunque fueran iguales.
+        val a = info.order
+        val b = if (other.order == a) a + (if (up) 1 else -1) else other.order
+        saveLayer(info, order = b)
+        saveLayer(other, order = a)
+    }
+
+    /** Etapa 29b: lo elegido con el lazo para "Mover a capa" (abre la lista de capas). */
+    var movingToLayer by mutableStateOf<List<com.gabi.gabnote.canvas.PageItem>?>(null)
+
+    /** Capas donde ya está todo lo elegido (para marcarlas en la lista). */
+    fun layersOfMoving(): Set<Long?> {
+        val doc = document ?: return emptySet()
+        val known = layers.mapTo(HashSet()) { it.key }
+        return movingToLayer.orEmpty().mapTo(HashSet()) { item -> doc.layerKey(item).takeIf { it in known } }
+    }
+
+    /** Pasa lo elegido a la capa [info]: un solo paso de deshacer. */
+    fun moveToLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        val items = movingToLayer ?: return
+        movingToLayer = null
+        val doc = document ?: return
+        val n = doc.moveToLayer(items, info.key)
+        message = when {
+            n == 0 -> "Ya estaba en \"${info.name}\""
+            !info.visible -> "Movido a \"${info.name}\" (está oculta)"
+            info.locked -> "Movido a \"${info.name}\" (está bloqueada)"
+            else -> "Movido a \"${info.name}\""
+        }
+    }
+
+    /** Cuántas cosas tiene la capa en la hoja actual (para el aviso de borrar). */
+    fun layerItemCount(info: com.gabi.gabnote.canvas.LayerInfo): Int {
+        val doc = document ?: return 0
+        val known = layers.mapTo(HashSet()) { it.key }
+        return doc.items.count { (doc.layerKey(it).takeIf { k -> k in known }) == info.key }
+    }
+
+    /** Borra la capa y lo que tiene (no la Principal). No se puede deshacer. */
+    fun deleteLayer(info: com.gabi.gabnote.canvas.LayerInfo) {
+        if (info.isPrincipal) return
+        val doc = document ?: return
+        val id = info.rowId ?: return
+        val items = doc.items.filter { doc.layerKey(it) == info.key }
+        if (items.isNotEmpty()) doc.commit(com.gabi.gabnote.canvas.Change(removed = items, added = emptyList()))
+        doc.clearHistory()
+        repository.deleteLayer(id)
+        if (activeLayer == info.key) activeLayer = null
+        configureLayers(doc)
+    }
+
+    // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
+
+    /** Enlaces de la hoja actual. */
+    var links by mutableStateOf<List<com.gabi.gabnote.data.entity.LinkEntity>>(emptyList())
+        private set
+
+    /** Zona recién elegida con el lazo para enlazar (muestra el diálogo). */
+    var linkZone by mutableStateOf<RectF?>(null)
+
+    /** Enlace que se está editando (mantener presionado). */
+    var editingLink by mutableStateOf<com.gabi.gabnote.data.entity.LinkEntity?>(null)
+
+    /** Cuadernos para elegir como destino. */
+    val notebooksForLinks: StateFlow<List<com.gabi.gabnote.data.dao.NotebookSummary>> =
+        repository.observeNotebooks().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { currentPage?.id }
+                .flatMapLatest { id -> if (id == null) kotlinx.coroutines.flow.flowOf(emptyList()) else repository.observeLinks(id) }
+                .collect { links = it }
+        }
+    }
+
+    /** Guarda el enlace nuevo ([linkZone]) o el editado ([editingLink]). */
+    fun saveLink(type: com.gabi.gabnote.data.entity.LinkType, target: String) {
+        val value = if (type == com.gabi.gabnote.data.entity.LinkType.URL) com.gabi.gabnote.ui.editor.normalizeUrl(target) else target
+        editingLink?.let { repository.updateLink(it.id, type, value) }
+        val zone = linkZone
+        val nb = notebookId
+        val page = currentPage
+        if (editingLink == null && zone != null && nb != null && page != null) {
+            repository.addLink(nb, page.id, zone, type, value)
+            message = "🔗 Enlace listo. Tócalo con el dedo para abrirlo."
+        }
+        linkZone = null
+        editingLink = null
+    }
+
+    fun deleteLink() {
+        editingLink?.let { repository.deleteLink(it.id) }
+        editingLink = null
+    }
+
+    /**
+     * Abre lo que enlaza [link]: otra hoja de este cuaderno (va a ella), otro cuaderno (lo pide a
+     * [openNotebook], en la hoja si es una hoja) o una página web (el navegador).
+     */
+    fun openLink(link: com.gabi.gabnote.data.entity.LinkEntity, openNotebook: (Long) -> Unit) {
+        val app = getApplication<Application>()
+        when (link.type) {
+            com.gabi.gabnote.data.entity.LinkType.URL -> {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(link.target))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { app.startActivity(intent) }.onFailure { message = "No hay una app para abrir ese enlace" }
+            }
+            com.gabi.gabnote.data.entity.LinkType.PAGE -> viewModelScope.launch {
+                val page = repository.pageByUid(link.target)
+                when {
+                    page == null -> message = "La hoja de este enlace ya no existe"
+                    page.notebookId == notebookId -> goToZone(page.id, null)
+                    else -> {
+                        openAtZone = page.id to null
+                        openNotebook(page.notebookId)
+                    }
+                }
+            }
+            com.gabi.gabnote.data.entity.LinkType.NOTEBOOK -> viewModelScope.launch {
+                val nb = repository.notebookByUid(link.target)
+                when {
+                    nb == null -> message = "El cuaderno de este enlace ya no existe"
+                    nb.id == notebookId -> goToZone(pages.firstOrNull()?.id ?: return@launch, null)
+                    else -> openNotebook(nb.id)
+                }
+            }
+        }
+    }
+
+    // ---- Hoja que se alarga (Etapa 27) ---------------------------------------------------------
+
+    /** El cuaderno es de hoja continua. */
+    var continuous by mutableStateOf(false)
+        private set
+
+    /** Alto de la hoja actual (unidades de la hoja). */
+    val currentPageHeight: Float
+        get() = currentPage?.heightPt?.takeIf { it > 0f } ?: com.gabi.gabnote.canvas.PageSize.HEIGHT
+
+    /** La hoja continua creció (se escribió cerca del borde de abajo). Nunca se achica. */
+    fun growPage(height: Float) {
+        val id = notebookId ?: return
+        val page = currentPage ?: return
+        if (!continuous || height <= page.heightPt) return
+        repository.growPage(id, page.id, height)
+        pages = pages.toMutableList().also { it[pageIndex] = page.copy(heightPt = height) }
+    }
+
+    /** "＋ Hoja" de la hoja continua: una hoja nueva al final, y se va a ella. */
+    fun newPageAtEnd() {
+        val id = notebookId ?: return
+        if (busy || pages.isEmpty()) return
+        commitPendingDelete()
+        busy = true
+        viewModelScope.launch {
+            try {
+                val page = repository.addPage(id, currentTemplateId)
+                pages = pages + page
+                showPage(pages.lastIndex)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    // ---- Plantillas propias (Etapa 26) ---------------------------------------------------------
+
+    /** Lo que guarda la hoja actual: un formato de siempre o "img:<id>". */
+    val currentTemplateId: String get() = currentPage?.templateId ?: PageTemplate.BLANK.id
+
+    val templates: StateFlow<List<com.gabi.gabnote.data.entity.TemplateEntity>> =
+        repository.observeTemplates().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** La plantilla propia de la hoja actual (null si es un formato de siempre o se borró). */
+    fun customTemplateOf(templateId: String?, list: List<com.gabi.gabnote.data.entity.TemplateEntity>) =
+        com.gabi.gabnote.data.entity.TemplateEntity.idOf(templateId)?.let { id -> list.firstOrNull { it.id == id } }
+
+    /** Imagen de la plantilla propia de la hoja actual (null: no tiene, o todavía no bajó). */
+    var templateBitmap by mutableStateOf<android.graphics.Bitmap?>(null)
+        private set
+
+    private var templateFilesVersion by mutableIntStateOf(0)
+    private val templateArrived: (com.gabi.gabnote.sync.FileKind, String) -> Unit = { kind, _ ->
+        if (kind == com.gabi.gabnote.sync.FileKind.TEMPLATES) templateFilesVersion++
+    }
+
+    init {
+        com.gabi.gabnote.sync.FileFetcher.addListener(templateArrived)
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                androidx.compose.runtime.snapshotFlow { currentPage?.takeIf { it.pdfPage == null }?.templateId to templateFilesVersion },
+                templates,
+            ) { (templateId, _), list -> customTemplateOf(templateId, list) to templateFilesVersion }
+                .collectLatest { (t, _) ->
+                    if (t == null) {
+                        templateBitmap = null
+                        return@collectLatest
+                    }
+                    val app = getApplication<Application>()
+                    val bmp = withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.TemplateFiles.load(app, t.file, maxSide = 2048) }
+                    // Todavía no bajó de la nube: se pide y se redibuja al llegar.
+                    if (bmp == null) com.gabi.gabnote.sync.FileFetcher.need(app, com.gabi.gabnote.sync.FileKind.TEMPLATES, t.file)
+                    templateBitmap = bmp
+                }
+        }
+    }
+
+    /** Se está importando una plantilla. */
+    var importingTemplate by mutableStateOf(false)
+        private set
+
+    /** Importa una imagen o un PDF como plantilla(s) y la(s) pone en la hoja actual (la primera). */
+    fun importTemplates(uri: Uri) {
+        if (importingTemplate) return
+        importingTemplate = true
+        viewModelScope.launch {
+            try {
+                when (val r = withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.TemplateFiles.import(getApplication(), uri) }) {
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Failed -> message = r.message
+                    is com.gabi.gabnote.data.media.TemplateFiles.Result.Ok -> {
+                        val rows = repository.addTemplates(r.templates)
+                        rows.firstOrNull()?.let { setTemplate(it.templateId) }
+                        message = if (rows.size == 1) "Plantilla \"${rows[0].name}\" lista" else "${rows.size} plantillas listas (una por página)"
+                    }
+                }
+            } finally {
+                importingTemplate = false
+            }
+        }
+    }
+
+    fun renameTemplate(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) repository.renameTemplate(id, clean)
+    }
+
+    fun deleteTemplate(id: String) = repository.deleteTemplate(id)
+
     /**
      * Hojas ya cargadas, para volver rápido y conservar su deshacer/rehacer.
      * Se guardan las últimas 6 visitadas (cada una ocupa memoria).
@@ -151,8 +548,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val neighbourPdfPages: List<Int>
         get() = listOfNotNull(pages.getOrNull(pageIndex + 1)?.pdfPage, pages.getOrNull(pageIndex - 1)?.pdfPage)
 
+    /** Etapa 25a: al abrir este cuaderno, ir a esta etiqueta en vez de a la primera hoja. */
+    var openAtTag: TagEntity? = null
+
+    /** Etapa 25b: o a esta hoja, marcando esta zona (lo encontrado en lo escrito a mano). */
+    var openAtZone: Pair<Long, RectF?>? = null
+
+    /** Hoja (y zona) donde abrir, si se pidió para este cuaderno. */
+    private fun takeOpenTarget(): Pair<Long, RectF?>? {
+        val tag = openAtTag
+        val zone = openAtZone
+        openAtTag = null
+        openAtZone = null
+        return tag?.let { it.pageId to RectF(it.left, it.top, it.right, it.bottom) } ?: zone
+    }
+
+    /** Va a la hoja [pageId] y marca un momento [zone]. */
+    fun goToZone(pageId: Long, zone: RectF?) {
+        val index = pages.indexOfFirst { it.id == pageId }
+        if (index < 0) return
+        showPage(index)
+        zoneToFlash = zone
+    }
+
     fun open(id: Long) {
-        if (notebookId == id) return
+        if (notebookId == id) {
+            // Ya estaba abierto (p. ej. al volver de la búsqueda): solo ir a la hoja.
+            takeOpenTarget()?.let { (page, zone) -> goToZone(page, zone) }
+            return
+        }
         commitPendingDelete()
         notebookId = id
         deletedRemotely = false
@@ -167,6 +591,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             repository.prepareIds()
             val notebook = repository.notebook(id)
             notebookTitle = notebook?.title.orEmpty()
+            continuous = notebook?.continuous == true
             pdfFileName = notebook?.pdfFile
             pdfDownloading = false
             notebook?.pdfFile?.let { name ->
@@ -180,13 +605,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             pages = repository.pagesOf(id)
-            showPage(0)
+            val target = takeOpenTarget()
+            if (target != null && pages.any { it.id == target.first }) goToZone(target.first, target.second) else showPage(0)
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }
+        // Etapa 30a.
+        recordingsJob?.cancel()
+        recordingsJob = viewModelScope.launch { repository.observeRecordings(id).collect { recordings = it } }
     }
 
     fun close() {
+        player.release()
         commitPendingDelete()
         notebookId = null
         document = null
@@ -198,6 +628,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        player.release()
+        clipboard.removeListener(clipListener)
         commitPendingDelete()
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
         pdf?.close()
@@ -218,7 +650,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         viewModelScope.launch {
             try {
-                val page = repository.addPage(id, currentTemplate)
+                val page = repository.addPage(id, currentTemplateId)
                 pages = pages + page
                 showPage(pages.lastIndex)
             } finally {
@@ -279,7 +711,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Hoja nueva en el lugar [index], con el formato de la hoja que está abierta. */
     fun insertPageAt(index: Int) {
-        val template = currentTemplate
+        val template = currentTemplateId
         pageAction { nb -> repository.insertPage(nb, index, template) }
     }
 
@@ -364,11 +796,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (!busy && pageIndex > 0) showPage(pageIndex - 1)
     }
 
-    fun setTemplate(template: PageTemplate) {
+    fun setTemplate(template: PageTemplate) = setTemplate(template.id)
+
+    /** Formato de siempre o plantilla propia ("img:<id>", Etapa 26) para la hoja actual. */
+    fun setTemplate(templateId: String) {
         val id = notebookId ?: return
         val page = currentPage ?: return
-        repository.setTemplate(id, page.id, template)
-        pages = pages.toMutableList().also { it[pageIndex] = page.copy(templateId = template.id) }
+        repository.setTemplate(id, page.id, templateId)
+        pages = pages.toMutableList().also { it[pageIndex] = page.copy(templateId = templateId) }
     }
 
     private fun showPage(index: Int) {
@@ -377,16 +812,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pageIndex = index
         loaded[page.id]?.let {
             document = it
+            configureLayers(it)
             return
         }
         document = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val items = loadItems(page.id)
-            val doc = PageDocument(items, idSource = repository::newElementId) { change ->
-                repository.persist(notebook, page.id, change)
+            val layerMap = repository.elementLayers(page.id)
+            val audioMap = repository.elementAudio(page.id)
+            lateinit var doc: PageDocument
+            doc = PageDocument(items, idSource = repository::newElementId) { change ->
+                repository.persist(notebook, page.id, change, doc.layerOf, doc.audioOf)
             }
+            // Etapa 29a: la capa de cada elemento.
+            doc.layerOf.putAll(layerMap)
+            // Etapa 30b: el momento de la grabación de cada trazo, y el reloj mientras se graba.
+            doc.audioOf.putAll(audioMap)
+            doc.audioClock = audioClock
             loaded[page.id] = doc
+            configureLayers(doc)
             if (currentPage?.id == page.id) document = doc
         }
     }
@@ -409,6 +854,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (removed.isEmpty() && added.isEmpty()) continue
             viewModelScope.launch {
                 val items = if (added.isEmpty()) emptyList() else loadItems(pageId).filter { it.id in added }
+                // Etapa 29a: lo que llegó, en su capa.
+                if (items.isNotEmpty()) doc.layerOf.putAll(repository.elementLayers(pageId).filterKeys { it in added })
+                if (items.isNotEmpty()) doc.audioOf.putAll(repository.elementAudio(pageId).filterKeys { it in added })
                 doc.applyRemote(removed, items)
             }
         }
@@ -420,7 +868,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val hidden = pendingDelete?.page?.id
         val fresh = repository.pagesOf(id).filter { it.id != hidden }
         if (notebookId != id) return
-        repository.notebook(id)?.let { notebookTitle = it.title }
+        repository.notebook(id)?.let {
+            notebookTitle = it.title
+            continuous = it.continuous
+        }
         pages = fresh
         val index = fresh.indexOfFirst { it.id == currentId }
         if (index >= 0) pageIndex = index
@@ -429,59 +880,141 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
     private suspend fun loadItems(pageId: Long): List<PageItem> = repository.itemsForPage(pageId)
 
-    // ---- Exportar PDF (Etapa 15) ---------------------------------------------------------------
+    // ---- Exportar (Etapas 15 y 31) ------------------------------------------------------------
 
-    /** Pregunta de las cintas abierta (paso 1 de exportar). */
+    enum class ExportFormat { PDF, PNG }
+
+    companion object {
+        /** Etapa 31: carpeta de la caché para compartir (la abre el FileProvider). */
+        const val EXPORT_DIR = "exports"
+    }
+
+    /**
+     * Lo elegido en el diálogo de exportar. [from]–[to]: hojas (desde 1) que van al PDF; el PNG
+     * es siempre la hoja actual. [hidden]: incluir las capas ocultas (Etapa 29b).
+     */
+    data class ExportOptions(val format: ExportFormat, val from: Int, val to: Int, val tapes: Boolean, val hidden: Boolean)
+
+    /** Diálogo de exportar abierto. */
     var askExport by mutableStateOf(false)
 
-    /** Lo elegido en la pregunta, para cuando vuelva el selector de archivos. */
-    var exportWithTapes = true
+    /** Lo elegido, para cuando vuelva el selector de archivos. */
+    var exportOptions = ExportOptions(ExportFormat.PDF, 1, 1, tapes = true, hidden = false)
+
+    /** Etapa 29b: capas ocultas en el cuaderno (0 = no se pregunta). */
+    var hiddenLayerCount by mutableStateOf(0)
+        private set
+
+    /** 📤 Exportar: antes de preguntar, cuenta las capas ocultas. */
+    fun startExport() {
+        val nb = notebookId ?: return
+        viewModelScope.launch {
+            hiddenLayerCount = repository.hiddenLayers(nb)
+            askExport = true
+        }
+    }
 
     /** Avance de la exportación: (hoja actual, total); null si no se está exportando. */
     var exportProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
 
-    /** Nombre que se propone al guardar. */
-    val exportFileName: String get() = "${notebookTitle.ifBlank { "Cuaderno" }} (anotado).pdf"
+    /** Etapa 31: archivo listo para la hoja de compartir de Android (la pantalla la abre y lo vuelve a null). */
+    var shareFile by mutableStateOf<File?>(null)
+
+    /** Nombre que se propone al guardar (o con el que se comparte). */
+    val exportFileName: String
+        get() {
+            val title = notebookTitle.ifBlank { "Cuaderno" }
+            val o = exportOptions
+            return when {
+                o.format == ExportFormat.PNG -> "$title - hoja ${pageIndex + 1}.png"
+                o.from == 1 && o.to >= pages.size -> "$title (anotado).pdf"
+                o.from == o.to -> "$title (hoja ${o.from}).pdf"
+                else -> "$title (hojas ${o.from}-${o.to}).pdf"
+            }
+        }
+
+    val exportMime: String get() = if (exportOptions.format == ExportFormat.PNG) "image/png" else "application/pdf"
+
+    /** Guarda lo elegido en [uri] (el lugar que eligió el selector de archivos). */
+    fun exportTo(uri: Uri) = runExport(uri)
+
+    /** Arma lo elegido en la caché y abre la hoja de compartir. */
+    fun exportAndShare() = runExport(null)
 
     /**
-     * Genera el PDF nuevo en [uri]: cada hoja con su página original de fondo (si tiene) y todas
-     * las anotaciones encima. El PDF original no se toca.
+     * PDF nuevo con las hojas elegidas (cada una con su página original de fondo, si tiene, y
+     * todas las anotaciones encima) o PNG de la hoja actual. El PDF original no se toca.
      */
-    fun exportPdf(uri: Uri) {
+    private fun runExport(uri: Uri?) {
         if (exportProgress != null) return
+        val o = exportOptions
         val all = pages
         if (all.isEmpty()) return
+        val chosen = if (o.format == ExportFormat.PNG) {
+            listOfNotNull(currentPage)
+        } else {
+            val from = o.from.coerceIn(1, all.size)
+            all.subList(from - 1, o.to.coerceIn(from, all.size))
+        }
+        if (chosen.isEmpty()) return
         val app = getApplication<Application>()
-        val withTapes = exportWithTapes
+        val withHidden = o.hidden && hiddenLayerCount > 0
         val pdfName = pdfFileName
+        val name = exportFileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         // Fuentes listas en este hilo (su caché no es para varios hilos).
         TextFonts.fonts.indices.forEach { TextFonts.typeface(app, it) }
-        exportProgress = 0 to all.size
+        exportProgress = 0 to chosen.size
         viewModelScope.launch {
             try {
-                val exportPages = all.map { page ->
+                val templateFiles = templates.value.associate { it.id to it.file }
+                val exportPages = chosen.map { page ->
                     // Lo que está abierto se toma de memoria (ya guardado o por guardarse).
                     val items = loaded[page.id]?.items?.toList() ?: loadItems(page.id)
-                    PdfExporter.Page(items, PageTemplate.fromId(page.templateId), page.pdfPage)
+                    PdfExporter.Page(
+                        items, PageTemplate.fromId(page.templateId), page.pdfPage,
+                        templateFile = com.gabi.gabnote.data.entity.TemplateEntity.idOf(page.templateId)?.let(templateFiles::get),
+                        heightPt = page.heightPt,
+                        uid = page.uid,
+                        links = repository.linksOf(page.id),
+                        layers = com.gabi.gabnote.canvas.LayerInfo.of(repository.layersOf(page.id), page.uid)
+                            .map { if (withHidden) it.copy(visible = true) else it },
+                        itemLayers = loaded[page.id]?.layerOf?.toMap() ?: repository.elementLayers(page.id),
+                    )
                 }
-                withContext(Dispatchers.IO) {
-                    val out = app.contentResolver.openOutputStream(uri, "wt")
+                val shared = withContext(Dispatchers.IO) {
+                    // Para compartir: un solo archivo en caché/exports (el anterior se borra).
+                    val file = if (uri == null) {
+                        File(File(app.cacheDir, EXPORT_DIR).apply { deleteRecursively(); mkdirs() }, name)
+                    } else {
+                        null
+                    }
+                    val out = file?.outputStream()
+                        ?: app.contentResolver.openOutputStream(uri!!, "wt")
                         ?: error("No se pudo escribir en ese lugar")
                     out.use {
-                        PdfExporter(app).export(
-                            pages = exportPages,
-                            pdf = pdfName?.let { PdfFiles.file(app, it) },
-                            includeTapes = withTapes,
-                            out = it,
-                        ) { done -> launch(Dispatchers.Main) { exportProgress = done to all.size } }
+                        val exporter = PdfExporter(app)
+                        val pdf = pdfName?.let { n -> PdfFiles.file(app, n) }
+                        if (o.format == ExportFormat.PNG) {
+                            exporter.exportPng(exportPages.single(), pdf, o.tapes, it)
+                        } else {
+                            exporter.export(exportPages, pdf, o.tapes, it) { done ->
+                                launch(Dispatchers.Main) { exportProgress = done to chosen.size }
+                            }
+                        }
                     }
+                    file
                 }
-                message = "📄 PDF exportado (${all.size} hojas)"
+                if (shared != null) {
+                    shareFile = shared
+                } else {
+                    message = if (o.format == ExportFormat.PNG) "🖼️ Imagen exportada"
+                    else "📄 PDF exportado (${chosen.size} ${if (chosen.size == 1) "hoja" else "hojas"})"
+                }
             } catch (e: Throwable) {
-                android.util.Log.e("GabNote", "No se pudo exportar el PDF", e)
-                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
-                message = "No se pudo exportar el PDF"
+                android.util.Log.e("GabNote", "No se pudo exportar", e)
+                if (uri != null) runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                message = "No se pudo exportar"
             } finally {
                 exportProgress = null
             }
@@ -700,6 +1233,85 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTag() {
         tool = Tool.Tag
+    }
+
+    // ---- Cuadro de texto (Etapa 22) ------------------------------------------------------------
+
+    /** Estilo de los cuadros nuevos y del que se está editando. Se recuerda. */
+    var textStyle by mutableStateOf(
+        com.gabi.gabnote.tools.TextBoxStyle(
+            font = prefs.getInt("text_font", TextFonts.SYSTEM),
+            sizePt = prefs.getFloat("text_size_pt", 16f),
+            bold = prefs.getBoolean("text_bold", false),
+        )
+    )
+        private set
+
+    fun selectText() {
+        tool = Tool.Text
+    }
+
+    // ---- Copiar y pegar (Etapa 23) ------------------------------------------------------------
+
+    private val clipboard = (app as com.gabi.gabnote.GabNoteApp).clipboard
+
+    /** Hay algo para pegar (de GabNote o de otra app): muestra el botón Pegar. */
+    var canPaste by mutableStateOf(false)
+        private set
+
+    private val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener { refreshPaste() }
+
+    fun refreshPaste() {
+        canPaste = clipboard.canPaste()
+    }
+
+    init {
+        clipboard.addListener(clipListener)
+        refreshPaste()
+    }
+
+    /** "Copiar" del lazo: la selección queda en el portapapeles de GabNote. */
+    fun copyToClipboard(items: List<com.gabi.gabnote.canvas.PageItem>) {
+        if (items.isEmpty()) return
+        clipboard.copy(items)
+        refreshPaste()
+        message = if (items.size == 1) "📋 Copiado. Toca 📥 Pegar en cualquier hoja." else "📋 ${items.size} elementos copiados. Toca 📥 Pegar en cualquier hoja."
+    }
+
+    /** Qué pegar ahora (lo más reciente entre GabNote y otras apps). Deja el lazo activo. */
+    fun pasteSource(): com.gabi.gabnote.canvas.PageClipboard.Source? {
+        val source = clipboard.source(getApplication())
+        if (source == null) message = "No hay nada para pegar"
+        else if (source !is com.gabi.gabnote.canvas.PageClipboard.Source.Image) tool = Tool.Lasso(lastLassoMode)
+        return source
+    }
+
+    /** Hay un cuadro de texto abierto con el teclado (atrás lo cierra). */
+    var textEditing by mutableStateOf(false)
+
+    fun chooseTextStyle(style: com.gabi.gabnote.tools.TextBoxStyle) {
+        if (style == textStyle) return
+        textStyle = style
+        prefs.edit()
+            .putInt("text_font", style.font)
+            .putFloat("text_size_pt", style.sizePt)
+            .putBoolean("text_bold", style.bold)
+            .apply()
+    }
+
+    /** Un paso más grande ([step] = 1) o más chico (-1) en la lista de tamaños. */
+    fun stepTextSize(step: Int) {
+        val sizes = com.gabi.gabnote.tools.TextBoxStyle.SIZES_PT
+        val current = textStyle.sizePt
+        val next = if (step > 0) sizes.firstOrNull { it > current + 0.5f } ?: sizes.last()
+        else sizes.lastOrNull { it < current - 0.5f } ?: sizes.first()
+        chooseTextStyle(textStyle.copy(sizePt = next))
+    }
+
+    /** Se abrió un cuadro para editar: la barra muestra su estilo. */
+    fun onTextEditStarted(style: com.gabi.gabnote.tools.TextBoxStyle) {
+        if (tool != Tool.Text) tool = Tool.Text
+        chooseTextStyle(style)
     }
 
     // ---- Herramientas -------------------------------------------------------------------------

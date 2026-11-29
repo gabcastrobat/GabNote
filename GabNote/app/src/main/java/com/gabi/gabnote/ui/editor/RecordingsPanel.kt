@@ -1,0 +1,166 @@
+package com.gabi.gabnote.ui.editor
+
+import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gabi.gabnote.audio.Recorder
+import com.gabi.gabnote.audio.RecordingPlayer
+import com.gabi.gabnote.data.entity.RecordingEntity
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Ink = Color(0xFF1F2330)
+private val Muted = Color(0xFF6B7180)
+private val Accent = Color(0xFF3F51B5)
+private val Tile = Color(0xFFF1F3F7)
+private val Red = Color(0xFFC62828)
+
+/** Tiempo que lleva la grabación en curso, al segundo. */
+@Composable
+internal fun rememberRecordingElapsed(active: Recorder.Active?): Long {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(active) {
+        while (active != null) {
+            now = SystemClock.elapsedRealtime()
+            delay(500)
+        }
+    }
+    return if (active == null) 0L else now - active.startedAt
+}
+
+/**
+ * Panel de grabaciones del cuaderno (Etapa 30a): grabar o detener arriba y, debajo, la lista con
+ * ▶️/⏸, ⏩ 10 s, velocidad y 🗑️ (con aviso).
+ */
+@Composable
+fun RecordingsPanel(
+    vm: EditorViewModel,
+    active: Recorder.Active?,
+    onRecord: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    inSheet: Boolean = false,
+) {
+    var deleting by remember { mutableStateOf<RecordingEntity?>(null) }
+    val elapsed = rememberRecordingElapsed(active)
+    SidePanelFrame("Grabaciones", onClose, modifier, inSheet, width = 320.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (active == null) {
+                Button(onClick = onRecord, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("⏺  Grabar", fontSize = 16.sp)
+                }
+            } else {
+                Button(onClick = vm::stopRecording, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
+                    Text("⏹  Detener   ${Recorder.format(elapsed)}", fontSize = 16.sp)
+                }
+                if (active.notebookId != vm.notebookId) {
+                    Text("Se está grabando en «${active.notebookTitle}».", color = Muted, fontSize = 12.sp)
+                }
+            }
+            Text(
+                "Máximo 120 min. Sigue grabando con la pantalla apagada, en otra hoja o en otro cuaderno.",
+                color = Muted, fontSize = 12.sp,
+            )
+            if (vm.recordings.isEmpty()) {
+                Text("Todavía no hay grabaciones en este cuaderno.", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(vm.recordings, key = { it.id }) { rec ->
+                    RecordingRow(rec, vm.player, onPlay = { vm.playRecording(rec) }, onDelete = { deleting = rec })
+                }
+            }
+        }
+    }
+    deleting?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("¿Borrar la grabación?") },
+            text = { Text("${dateOf(rec)} · ${Recorder.format(rec.durationMs)}\nSe borra también del otro dispositivo. No se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteRecording(rec); deleting = null }) { Text("Borrar", color = Red) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+private val dateFormat = SimpleDateFormat("d MMM yyyy, HH:mm", Locale.forLanguageTag("es"))
+
+private fun dateOf(rec: RecordingEntity): String = dateFormat.format(Date(rec.createdAt))
+
+@Composable
+private fun RecordingRow(rec: RecordingEntity, player: RecordingPlayer, onPlay: () -> Unit, onDelete: () -> Unit) {
+    val open = player.currentId == rec.id
+    val downloading = player.downloadingId == rec.id
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (open) Color(0xFFE6E9F7) else Tile)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🎙️ ${dateOf(rec)}", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(Recorder.format(rec.durationMs), color = Muted, fontSize = 13.sp)
+        }
+        if (open) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { if (player.durationMs > 0) (player.positionMs.toFloat() / player.durationMs).coerceIn(0f, 1f) else 0f },
+                modifier = Modifier.fillMaxWidth(),
+                color = Accent,
+            )
+            Text(
+                "${Recorder.format(player.positionMs)} / ${Recorder.format(player.durationMs)}",
+                color = Muted, fontSize = 12.sp,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPlay, enabled = !downloading) {
+                Text(
+                    when {
+                        downloading -> "⏳"
+                        open && player.playing -> "⏸"
+                        else -> "▶️"
+                    },
+                    fontSize = 20.sp,
+                )
+            }
+            TextButton(onClick = player::forward, enabled = open) { Text("⏩ 10 s", fontSize = 14.sp) }
+            TextButton(onClick = player::nextSpeed) { Text(RecordingPlayer.speedLabel(player.speed), fontSize = 14.sp, color = Accent) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDelete) { Text("🗑️", fontSize = 18.sp) }
+        }
+    }
+}

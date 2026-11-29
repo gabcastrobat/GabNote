@@ -112,6 +112,45 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
+    // ---- Grabaciones (Etapa 30a) -----------------------------------------------------------------
+
+    /** Grabaciones del cuaderno, la más nueva primero. */
+    var recordings by mutableStateOf<List<com.gabi.gabnote.data.entity.RecordingEntity>>(emptyList())
+        private set
+    private var recordingsJob: Job? = null
+
+    val player = com.gabi.gabnote.audio.RecordingPlayer(app, viewModelScope)
+
+    init {
+        // Avisos del servicio de grabación (guardada, muy corta, sin micrófono…).
+        viewModelScope.launch { com.gabi.gabnote.audio.Recorder.events.collect { message = it } }
+    }
+
+    /** ⏺ Grabar en este cuaderno (el permiso del micrófono ya está dado). */
+    fun startRecording() {
+        val id = notebookId ?: return
+        if (com.gabi.gabnote.audio.Recorder.active.value != null) return
+        player.pause()
+        com.gabi.gabnote.audio.Recorder.start(getApplication(), id, notebookTitle)
+    }
+
+    fun stopRecording() = com.gabi.gabnote.audio.Recorder.stop(getApplication())
+
+    fun playRecording(rec: com.gabi.gabnote.data.entity.RecordingEntity) {
+        player.toggle(rec)?.let { message = it }
+    }
+
+    /** Borra la grabación aquí, en la nube y en el otro dispositivo. No se puede deshacer. */
+    fun deleteRecording(rec: com.gabi.gabnote.data.entity.RecordingEntity) {
+        player.closeIf(rec.id)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val file = repository.deleteRecording(rec.id) ?: return@launch
+            withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.RecordingFiles.file(app, file).delete() }
+            message = "Grabación borrada"
+        }
+    }
+
     // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
 
     /** Capas de la hoja actual, de abajo arriba (siempre está la Principal). */
@@ -539,9 +578,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }
+        // Etapa 30a.
+        recordingsJob?.cancel()
+        recordingsJob = viewModelScope.launch { repository.observeRecordings(id).collect { recordings = it } }
     }
 
     fun close() {
+        player.release()
         commitPendingDelete()
         notebookId = null
         document = null
@@ -553,6 +596,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        player.release()
         clipboard.removeListener(clipListener)
         commitPendingDelete()
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)

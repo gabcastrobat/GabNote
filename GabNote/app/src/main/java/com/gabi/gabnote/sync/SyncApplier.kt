@@ -130,6 +130,7 @@ class SyncApplier(
                     "PAGE" -> applyPage(body, changes)
                     "ELEMENT" -> applyElement(body, changes)
                     "TAG" -> applyTag(body)
+                    "RECORDING" -> applyRecording(body)
                     else -> true // tipo desconocido (versión nueva de la nube): se ignora
                 }
                 if (finished) done += row.id
@@ -167,6 +168,8 @@ class SyncApplier(
                 changes.removed.getOrPut(e.pageId) { HashSet() } += e.id
             }
             "TAG" -> dao.tag(uid)?.let { dao.deleteTag(it.id) }
+            // Etapa 30a: el archivo se queda hasta la limpieza (otro dispositivo o un backup lo pueden usar).
+            "RECORDING" -> dao.recording(uid)?.let { dao.deleteRecording(it.id) }
             // Etapa 24: los cuadernos de una carpeta borrada quedan en la raíz.
             // Etapa 29a: la capa y lo que tenía (sus elementos también llegan borrados, uno por uno).
             "LAYER" -> dao.layer(uid)?.let { layer ->
@@ -413,6 +416,20 @@ class SyncApplier(
             TagEntity(
                 notebookId = notebook.id, pageId = page.id, name = t.name, left = t.left, top = t.top,
                 right = t.right, bottom = t.bottom, thumbFile = t.thumbFile, createdAt = t.createdAt, uid = t.uid,
+            )
+        )
+        return true
+    }
+
+    /** Grabación (Etapa 30a): espera a su cuaderno. El audio baja cuando se va a escuchar. */
+    private suspend fun applyRecording(b: JsonObject): Boolean {
+        val r = json.decodeFromJsonElement(RecordingDto.serializer(), b)
+        if (dao.tombstonedCount(listOf(r.uid, r.notebookUid)) > 0) return true
+        if (dao.recording(r.uid) != null) return true
+        val notebook = dao.notebook(r.notebookUid) ?: return false
+        dao.insertRecording(
+            com.gabi.gabnote.data.entity.RecordingEntity(
+                notebookId = notebook.id, file = r.file, durationMs = r.durationMs, createdAt = r.createdAt, uid = r.uid,
             )
         )
         return true

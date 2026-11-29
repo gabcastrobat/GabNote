@@ -46,7 +46,7 @@ object Backup {
     private const val DB_NAME = "gabnote.db"
     private const val MANIFEST = "manifest.json"
     private const val DB_ENTRY = "db/$DB_NAME"
-    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "page-thumbs")
+    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "recordings", "page-thumbs")
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -161,7 +161,9 @@ object Backup {
                 names("SELECT DISTINCT thumbFile FROM tag WHERE thumbFile IS NOT NULL").map { FileKind.TAGS to it } +
                 names("SELECT DISTINCT pdfFile FROM notebook WHERE pdfFile IS NOT NULL").map { FileKind.PDF to it } +
                 // Etapa 26 (un backup de antes no tiene la tabla).
-                runCatching { names("SELECT DISTINCT file FROM template").map { FileKind.TEMPLATES to it } }.getOrDefault(emptyList())
+                runCatching { names("SELECT DISTINCT file FROM template").map { FileKind.TEMPLATES to it } }.getOrDefault(emptyList()) +
+                // Etapa 30a.
+                runCatching { names("SELECT DISTINCT file FROM recording").map { FileKind.RECORDINGS to it } }.getOrDefault(emptyList())
             SnapshotInfo(db.version, count("notebook"), count("page"), count("element"), files.filter { safeName(it.second) })
         }
 
@@ -170,6 +172,7 @@ object Backup {
         FileKind.TAGS -> "tags"
         FileKind.PDF -> "pdf"
         FileKind.TEMPLATES -> "templates"
+        FileKind.RECORDINGS -> "recordings"
     }
 
     private fun fileFor(context: Context, kind: FileKind, name: String): File = when (kind) {
@@ -177,6 +180,7 @@ object Backup {
         FileKind.TAGS -> MediaFiles.tagThumb(context, name)
         FileKind.PDF -> PdfFiles.file(context, name)
         FileKind.TEMPLATES -> File(MediaFiles.templatesDir(context), name)
+        FileKind.RECORDINGS -> com.gabi.gabnote.data.media.RecordingFiles.file(context, name)
     }
 
     // ---- Restaurar: paso 1, preparar --------------------------------------------------------

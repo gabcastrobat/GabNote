@@ -26,7 +26,7 @@ interface RemoteStore {
 }
 
 /** Carpeta del archivo en la nube (igual que en filesDir). */
-enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf"), TEMPLATES("templates") }
+enum class FileKind(val wire: String) { MEDIA("media"), TAGS("tags"), PDF("pdf"), TEMPLATES("templates"), RECORDINGS("recordings") }
 
 /** Problemas al hablar con la nube. */
 sealed class RemoteException(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -59,12 +59,25 @@ data class PushBatch(
     val links: List<LinkDto> = emptyList(),
     /** Etapa 29a. */
     val layers: List<LayerDto> = emptyList(),
+    /** Etapa 30a. */
+    val recordings: List<RecordingDto> = emptyList(),
 ) {
     fun isEmpty() = notebooks.isEmpty() && pages.isEmpty() && elements.isEmpty() && tags.isEmpty() &&
-        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty() && layers.isEmpty()
+        deletes.isEmpty() && folders.isEmpty() && templates.isEmpty() && links.isEmpty() && layers.isEmpty() &&
+        recordings.isEmpty()
     val size get() = notebooks.size + pages.size + elements.size + tags.size + deletes.size + folders.size +
-        templates.size + links.size + layers.size
+        templates.size + links.size + layers.size + recordings.size
 }
+
+/** Grabación de audio de un cuaderno (Etapa 30a). [file]: el .m4a en el bucket (tipo "recordings"). */
+@Serializable
+data class RecordingDto(
+    val uid: String,
+    @SerialName("notebook_uid") val notebookUid: String,
+    val file: String,
+    @SerialName("duration_ms") val durationMs: Long,
+    @SerialName("created_at") val createdAt: Long,
+)
 
 /** Capa de una hoja (Etapa 29a). */
 @Serializable

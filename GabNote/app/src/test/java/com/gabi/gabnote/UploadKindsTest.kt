@@ -11,6 +11,7 @@ class UploadKindsTest {
     fun todos_los_tipos_se_suben() {
         val all = FileSync.uploadKinds(pdf = false) + FileSync.uploadKinds(pdf = true)
         assertEquals(FileKind.entries.toSet(), all.toSet())
-        assertEquals(listOf(FileKind.PDF), FileSync.uploadKinds(pdf = true))
+        // Lo pesado solo con WiFi: PDF y, desde la Etapa 30a, las grabaciones.
+        assertEquals(listOf(FileKind.PDF, FileKind.RECORDINGS), FileSync.uploadKinds(pdf = true))
     }
 }

@@ -545,6 +545,38 @@ class NoteRepository(private val db: GabNoteDatabase) {
         }
     }
 
+    // ---- Grabaciones (Etapa 30a) ---------------------------------------------------------------
+
+    fun observeRecordings(notebookId: Long): Flow<List<com.gabi.gabnote.data.entity.RecordingEntity>> =
+        db.recordingDao().observeForNotebook(notebookId)
+
+    /** Guarda una grabación terminada ([file] ya está en filesDir/recordings). Devuelve su id. */
+    suspend fun addRecording(notebookId: Long, file: String, durationMs: Long, createdAt: Long): Long = run {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val rec = com.gabi.gabnote.data.entity.RecordingEntity(
+                notebookId = notebookId, file = file, durationMs = durationMs, createdAt = createdAt,
+            )
+            val id = db.recordingDao().insert(rec)
+            db.notebookDao().touch(notebookId, now)
+            recordUpserts(SyncKind.RECORDING, listOf(rec.uid), now)
+            recordFiles(FileKind.RECORDINGS, listOf(file), now)
+            id
+        }
+    }
+
+    /** Borra la grabación (no se puede deshacer). Devuelve su archivo, para borrarlo del dispositivo. */
+    suspend fun deleteRecording(id: Long): String? = run {
+        db.withTransaction {
+            val rec = db.recordingDao().get(id) ?: return@withTransaction null
+            val now = System.currentTimeMillis()
+            db.recordingDao().delete(id)
+            db.notebookDao().touch(rec.notebookId, now)
+            recordDeletes(SyncKind.RECORDING, listOf(rec.uid), now)
+            rec.file
+        }
+    }
+
     // ---- Enlaces (Etapa 28) ----------------------------------------------------------------------
 
     fun observeLinks(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>> = db.linkDao().observeForPage(pageId)
@@ -778,6 +810,8 @@ class NoteRepository(private val db: GabNoteDatabase) {
         MediaFiles.cleanUp(context, images + pending, thumbs + pending, cutoff)
         PdfFiles.cleanUp(context, db.notebookDao().allPdfFiles().toSet() + pending, cutoff)
         MediaFiles.cleanDir(MediaFiles.templatesDir(context), db.templateDao().allFiles().toSet() + pending, cutoff)
+        // Etapa 30a: una grabación en curso todavía no tiene fila; nunca se borra un .m4a reciente.
+        MediaFiles.cleanDir(com.gabi.gabnote.data.media.RecordingFiles.dir(context), db.recordingDao().allFiles().toSet() + pending, cutoff)
     }
 
     companion object {

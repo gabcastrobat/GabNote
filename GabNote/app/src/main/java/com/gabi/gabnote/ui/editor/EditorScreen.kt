@@ -108,6 +108,18 @@ fun EditorScreen(
         runCatching { savePdf.launch(vm.exportFileName) }
             .onFailure { vm.message = "No hay un selector de archivos disponible" }
     }
+    // Etapa 30a: grabar pide el micrófono (y los avisos, para ver la grabación en curso) la primera vez.
+    val recording by com.gabi.gabnote.audio.Recorder.active.collectAsState()
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result[android.Manifest.permission.RECORD_AUDIO] == true) vm.startRecording()
+        else vm.message = "Sin permiso de micrófono no se puede grabar (actívalo en Ajustes › Apps › GabNote)"
+    }
+    fun record() {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) vm.startRecording()
+        else askMic.launch(arrayOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.POST_NOTIFICATIONS))
+    }
     // Carpeta de stickers: se elige una vez; el permiso queda guardado.
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) vm.chooseStickerFolder(uri)
@@ -315,6 +327,13 @@ fun EditorScreen(
                 )
             }
             Spacer(Modifier.width(8.dp))
+            // Etapa 30a: grabaciones; mientras se graba muestra el tiempo.
+            Pill(onClick = { panel = if (panel == SidePanel.RECORDINGS) SidePanel.NONE else SidePanel.RECORDINGS }) {
+                val rec = recording
+                if (rec == null) Text("🎙️", fontSize = 16.sp)
+                else Text("⏺ ${com.gabi.gabnote.audio.Recorder.format(rememberRecordingElapsed(rec))}", fontSize = 14.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(8.dp))
             PageIndicator(vm = vm, compact = compact)
             // Etapa 27: en la hoja continua deslizar no cambia de hoja; la nueva se pide aquí.
             if (vm.continuous) {
@@ -388,6 +407,7 @@ fun EditorScreen(
                         inSheet = true,
                     )
                     SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, inSheet = true)
+                    SidePanel.RECORDINGS -> RecordingsPanel(vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE }, inSheet = true)
                     SidePanel.NONE -> Unit
                 }
             }
@@ -418,6 +438,10 @@ fun EditorScreen(
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
             SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, modifier = Modifier.align(Alignment.CenterEnd))
+            SidePanel.RECORDINGS -> RecordingsPanel(
+                vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
             SidePanel.NONE -> Unit
         }
     }
@@ -522,7 +546,7 @@ fun EditorScreen(
     }
 }
 
-private enum class SidePanel { NONE, STICKERS, TAGS, PAGES, LAYERS }
+private enum class SidePanel { NONE, STICKERS, TAGS, PAGES, LAYERS, RECORDINGS }
 
 /** Cuánto dura "Deshacer" después de borrar una hoja. */
 private const val DELETE_UNDO_MS = 5_000L

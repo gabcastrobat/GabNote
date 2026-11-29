@@ -29,6 +29,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
         val templates = dao.templatesById(uids(upserts[SyncKind.TEMPLATE])).associateBy { it.id }
         val links = dao.linksByUid(uids(upserts[SyncKind.LINK])).associateBy { it.link.uid }
         val layers = dao.layersByUid(uids(upserts[SyncKind.LAYER])).associateBy { it.layer.uid }
+        val recordings = dao.recordingsByUid(uids(upserts[SyncKind.RECORDING])).associateBy { it.recording.uid }
         val pages = dao.pagesByUid(uids(upserts[SyncKind.PAGE])).associateBy { it.page.uid }
         val elements = dao.elementsByUid(uids(upserts[SyncKind.ELEMENT])).associateBy { it.element.uid }
         val tags = dao.tagsByUid(uids(upserts[SyncKind.TAG])).associateBy { it.tag.uid }
@@ -45,6 +46,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
         val tpOut = mutableListOf<TemplateDto>()
         val lkOut = mutableListOf<LinkDto>()
         val lyOut = mutableListOf<LayerDto>()
+        val rcOut = mutableListOf<RecordingDto>()
         val pgOut = mutableListOf<PageDto>()
         val elOut = mutableListOf<ElementDto>()
         val tgOut = mutableListOf<TagDto>()
@@ -73,6 +75,10 @@ class PushBatchBuilder(private val dao: SyncDao) {
                     SyncKind.LAYER -> layers[row.uid]?.let { r ->
                         val l = r.layer
                         lyOut += LayerDto(l.uid, r.notebookUid, r.pageUid, l.name, l.sortOrder, l.visible, l.locked, l.createdAt, l.updatedAt)
+                    }
+                    SyncKind.RECORDING -> recordings[row.uid]?.let { r ->
+                        val rec = r.recording
+                        rcOut += RecordingDto(rec.uid, r.notebookUid, rec.file, rec.durationMs, rec.createdAt)
                     }
                     SyncKind.LINK -> links[row.uid]?.let { r ->
                         val l = r.link
@@ -148,12 +154,13 @@ class PushBatchBuilder(private val dao: SyncDao) {
                 if (row.op == SyncOp.UPSERT && row.kind == SyncKind.TEMPLATE && row.uid in templates) tpOut.removeAt(tpOut.lastIndex)
                 if (row.op == SyncOp.UPSERT && row.kind == SyncKind.LINK && row.uid in links) lkOut.removeAt(lkOut.lastIndex)
                 if (row.op == SyncOp.UPSERT && row.kind == SyncKind.LAYER && row.uid in layers) lyOut.removeAt(lyOut.lastIndex)
+                if (row.op == SyncOp.UPSERT && row.kind == SyncKind.RECORDING && row.uid in recordings) rcOut.removeAt(rcOut.lastIndex)
                 break
             }
             bytes += size
             ids += row.id
         }
-        return Built(PushBatch(nbOut, pgOut, elOut, tgOut, delOut, fdOut, tpOut, lkOut, lyOut), ids)
+        return Built(PushBatch(nbOut, pgOut, elOut, tgOut, delOut, fdOut, tpOut, lkOut, lyOut, rcOut), ids)
     }
 
     private fun removeLast(
@@ -170,7 +177,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
             row.kind == SyncKind.ELEMENT -> if (row.uid in elements) el.removeAt(el.lastIndex)
             row.kind == SyncKind.TAG -> if (row.uid in tags) tg.removeAt(tg.lastIndex)
             row.kind == SyncKind.FOLDER || row.kind == SyncKind.TEMPLATE || row.kind == SyncKind.LINK ||
-                row.kind == SyncKind.LAYER -> Unit // lo quita build()
+                row.kind == SyncKind.LAYER || row.kind == SyncKind.RECORDING -> Unit // lo quita build()
         }
     }
 

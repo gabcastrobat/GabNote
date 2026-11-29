@@ -213,4 +213,16 @@ interface SyncApplyDao {
 
     @Query("DELETE FROM page WHERE id = :id")
     suspend fun deletePage(id: Long)
+
+    // ---- Grabaciones (Etapa 30a) ----
+
+    @Query("SELECT * FROM recording WHERE uid = :uid")
+    suspend fun recording(uid: String): com.gabi.gabnote.data.entity.RecordingEntity?
+
+    @androidx.room.Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun insertRecording(row: com.gabi.gabnote.data.entity.RecordingEntity)
+
+    @Query("DELETE FROM recording WHERE id = :id")
+    suspend fun deleteRecording(id: Long)
 }
+

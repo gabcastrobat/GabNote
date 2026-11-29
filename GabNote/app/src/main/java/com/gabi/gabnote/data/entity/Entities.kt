@@ -172,6 +172,26 @@ data class LayerEntity(
 }
 
 /**
+ * Grabación de audio de un cuaderno (Etapa 30a). [file] es el nombre del .m4a (AAC) en
+ * filesDir/recordings y en la nube (tipo "recordings"). No se edita: se crea y se borra.
+ */
+@Entity(
+    tableName = "recording",
+    foreignKeys = [
+        ForeignKey(entity = NotebookEntity::class, parentColumns = ["id"], childColumns = ["notebookId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("notebookId"), Index(value = ["uid"], unique = true)],
+)
+data class RecordingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val notebookId: Long,
+    val file: String,
+    val durationMs: Long,
+    val createdAt: Long,
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
+)
+
+/**
  * Detalle de un trazo. [inputs] es el StrokeInputBatch de androidx.ink codificado con
  * ink-storage (proto binario comprimido con gzip). El pincel se guarda en campos propios.
  */
@@ -347,7 +367,7 @@ data class TextDataEntity(
 // ---- Sincronización (Etapa 15) -----------------------------------------------------------------
 
 /** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
-enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK, LAYER }
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG, FOLDER, TEMPLATE, LINK, LAYER, RECORDING }
 
 enum class SyncOp { UPSERT, DELETE }
 

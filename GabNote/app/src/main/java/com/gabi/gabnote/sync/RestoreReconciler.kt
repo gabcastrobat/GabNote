@@ -71,6 +71,7 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
                         restore.rekeyElementsOfNotebook(nb.id)
                         restore.rekeyTagsOfNotebook(nb.id)
                         restore.rekeyLinksOfNotebook(nb.id)
+                        restore.rekeyRecordingsOfNotebook(nb.id)
                         for (p in before) rekeyLayers(p.id, p.uid)
                         revived++
                     }
@@ -87,6 +88,7 @@ class RestoreReconciler(private val db: GabNoteDatabase, private val remote: Rem
                     SyncKind.FOLDER -> apply.folder(uid)?.let { restore.rekeyFolder(it.id); revived++ }
                     SyncKind.LINK -> apply.link(uid)?.let { restore.rekeyLink(it.id); revived++ }
                     SyncKind.LAYER -> apply.layer(uid)?.let { restore.rekeyLayer(it.id); revived++ }
+                    SyncKind.RECORDING -> apply.recording(uid)?.let { restore.rekeyRecording(it.id); revived++ }
                     SyncKind.TEMPLATE -> apply.template(uid)?.let {
                         restore.rekeyTemplate(it.id, com.gabi.gabnote.data.entity.newUid())
                         revived++

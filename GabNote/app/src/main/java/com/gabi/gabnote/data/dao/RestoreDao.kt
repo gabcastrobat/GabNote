@@ -50,6 +50,12 @@ interface RestoreDao {
     @Query("UPDATE layer SET uid = $SQL_UUID WHERE id = :id")
     suspend fun rekeyLayer(id: Long)
 
+    @Query("UPDATE recording SET uid = $SQL_UUID WHERE id = :id")
+    suspend fun rekeyRecording(id: Long)
+
+    @Query("UPDATE recording SET uid = $SQL_UUID WHERE notebookId = :notebookId")
+    suspend fun rekeyRecordingsOfNotebook(notebookId: Long)
+
     @Query("UPDATE layer SET uid = :uid WHERE id = :id")
     suspend fun setLayerUid(id: Long, uid: String)
 
@@ -108,6 +114,7 @@ interface RestoreDao {
             "UNION SELECT uid FROM element WHERE uid IN (:uids) UNION SELECT uid FROM tag WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM folder WHERE uid IN (:uids) UNION SELECT id FROM template WHERE id IN (:uids) " +
             "UNION SELECT uid FROM link WHERE uid IN (:uids) UNION SELECT uid FROM layer WHERE uid IN (:uids) " +
+            "UNION SELECT uid FROM recording WHERE uid IN (:uids) " +
             "UNION SELECT uid FROM tombstone WHERE uid IN (:uids)"
     )
     suspend fun knownUids(uids: List<String>): List<String>

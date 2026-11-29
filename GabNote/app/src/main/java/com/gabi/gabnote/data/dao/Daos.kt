@@ -183,6 +183,25 @@ interface LayerDao {
 
 class ElementLayerRow(val id: Long, val layerId: Long?)
 
+/** Grabaciones de audio (Etapa 30a). */
+@Dao
+interface RecordingDao {
+    @Query("SELECT * FROM recording WHERE notebookId = :notebookId ORDER BY createdAt DESC, id DESC")
+    fun observeForNotebook(notebookId: Long): Flow<List<com.gabi.gabnote.data.entity.RecordingEntity>>
+
+    @Query("SELECT * FROM recording WHERE id = :id")
+    suspend fun get(id: Long): com.gabi.gabnote.data.entity.RecordingEntity?
+
+    @Insert
+    suspend fun insert(recording: com.gabi.gabnote.data.entity.RecordingEntity): Long
+
+    @Query("DELETE FROM recording WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT file FROM recording")
+    suspend fun allFiles(): List<String>
+}
+
 /** Enlaces (Etapa 28). */
 @Dao
 interface LinkDao {
@@ -584,6 +603,9 @@ interface SyncDao {
     )
     suspend fun tagsByUid(uids: List<String>): List<TagSyncRow>
 
+    @Query("SELECT r.*, n.uid AS notebookUid FROM recording r JOIN notebook n ON n.id = r.notebookId WHERE r.uid IN (:uids)")
+    suspend fun recordingsByUid(uids: List<String>): List<RecordingSyncRow>
+
     @Query("SELECT * FROM stroke_data WHERE elementId IN (:ids)")
     suspend fun strokeData(ids: List<Long>): List<StrokeDataEntity>
 
@@ -625,6 +647,9 @@ interface SyncDao {
     @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'LAYER', uid, 'UPSERT', :now FROM layer ORDER BY id")
     suspend fun seedLayers(now: Long)
 
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'RECORDING', uid, 'UPSERT', :now FROM recording ORDER BY id")
+    suspend fun seedRecordings(now: Long)
+
     // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -650,7 +675,8 @@ interface SyncDao {
         "SELECT (SELECT COUNT(*) FROM image_data WHERE file = :name) + " +
             "(SELECT COUNT(*) FROM tag WHERE thumbFile = :name) + " +
             "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name) + " +
-            "(SELECT COUNT(*) FROM template WHERE file = :name)"
+            "(SELECT COUNT(*) FROM template WHERE file = :name) + " +
+            "(SELECT COUNT(*) FROM recording WHERE file = :name)"
     )
     suspend fun fileReferences(name: String): Int
 
@@ -663,6 +689,9 @@ interface SyncDao {
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TEMPLATES', file, :now FROM template")
     suspend fun seedTemplateFiles(now: Long)
 
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'RECORDINGS', file, :now FROM recording")
+    suspend fun seedRecordingFiles(now: Long)
+
     @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'PDF', pdfFile, :now FROM notebook WHERE pdfFile IS NOT NULL")
     suspend fun seedPdfFiles(now: Long)
 
@@ -672,6 +701,7 @@ interface SyncDao {
         seedTagFiles(now)
         seedPdfFiles(now)
         seedTemplateFiles(now)
+        seedRecordingFiles(now)
     }
 
     @Transaction
@@ -686,6 +716,7 @@ interface SyncDao {
         seedElements(now)
         seedTags(now)
         seedLinks(now)
+        seedRecordings(now)
     }
 }
 
@@ -703,6 +734,9 @@ class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, 
 
 /** Capa con los uid de su hoja y su cuaderno, para subirla (Etapa 29a). */
 class LayerSyncRow(@Embedded val layer: com.gabi.gabnote.data.entity.LayerEntity, val pageUid: String, val notebookUid: String)
+
+/** Grabación con el uid de su cuaderno, para subirla (Etapa 30a). */
+class RecordingSyncRow(@Embedded val recording: com.gabi.gabnote.data.entity.RecordingEntity, val notebookUid: String)
 
 /** Etiqueta con los uid de su hoja y su cuaderno, para subirla. */
 class TagSyncRow(@Embedded val tag: TagEntity, val pageUid: String, val notebookUid: String)

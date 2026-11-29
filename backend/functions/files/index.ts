@@ -3,7 +3,7 @@
 // Cada petición trae el JWT de Managed Better Auth y se verifica contra el JWKS del proyecto.
 // Los archivos de cada persona van bajo su id: <sub>/<kind>/<name>.
 //
-// POST /sign  { items: [{ op: "put" | "get" | "head", kind: "media" | "tags" | "pdf" | "templates", name, size? }] }
+// POST /sign  { items: [{ op: "put" | "get" | "head", kind: "media" | "tags" | "pdf" | "templates" | "recordings", name, size? }] }
 //   put  → si el archivo ya existe con ese nombre: { exists: true }; si no: { url, headers }
 //   get  → { url } (404 en ese ítem si no existe)
 //   head → { exists, size }
@@ -30,6 +30,8 @@ const NAME_RULES: Record<string, { pattern: RegExp; contentType: string }> = {
 	pdf: { pattern: new RegExp(`^(?:[0-9a-f]{64}|${UUID})\\.pdf$`), contentType: "application/pdf" },
 	// Etapa 26: plantillas propias (la imagen de cada plantilla).
 	templates: { pattern: new RegExp(`^${UUID}\\.webp$`), contentType: "image/webp" },
+	// Etapa 30a: grabaciones de audio (AAC en .m4a).
+	recordings: { pattern: new RegExp(`^${UUID}\\.m4a$`), contentType: "audio/mp4" },
 };
 
 const authUrl = process.env.NEON_AUTH_BASE_URL;

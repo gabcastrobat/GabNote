@@ -22,6 +22,7 @@ class FakeRemoteStore : RemoteStore {
     val templates = mutableMapOf<String, Row<TemplateDto>>()
     val links = mutableMapOf<String, Row<LinkDto>>()
     val layers = mutableMapOf<String, Row<LayerDto>>()
+    val recordings = mutableMapOf<String, Row<RecordingDto>>()
     val pages = mutableMapOf<String, Row<PageDto>>()
     val elements = mutableMapOf<String, Row<ElementDto>>()
     val tags = mutableMapOf<String, Row<TagDto>>()
@@ -66,6 +67,7 @@ class FakeRemoteStore : RemoteStore {
                     tags.values.removeAll { it.value.notebookUid == d.uid }
                     links.values.removeAll { it.value.notebookUid == d.uid }
                     layers.values.removeAll { it.value.notebookUid == d.uid }
+                    recordings.values.removeAll { it.value.notebookUid == d.uid }
                 }
                 "PAGE" -> {
                     pages.remove(d.uid)
@@ -80,6 +82,7 @@ class FakeRemoteStore : RemoteStore {
                 "TEMPLATE" -> templates.remove(d.uid)
                 "LINK" -> links.remove(d.uid)
                 "LAYER" -> layers.remove(d.uid)
+                "RECORDING" -> recordings.remove(d.uid)
             }
         }
         fun dead(vararg uids: String) = uids.any { it in tombstones }
@@ -133,6 +136,10 @@ class FakeRemoteStore : RemoteStore {
             if (dead(t.uid, t.notebookUid, t.pageUid)) { skipped += t.uid; continue }
             if (t.uid !in tags) { tags[t.uid] = Row(t, ++seq); written++ }
         }
+        for (r in batch.recordings) {
+            if (dead(r.uid, r.notebookUid)) { skipped += r.uid; continue }
+            if (r.uid !in recordings) { recordings[r.uid] = Row(r, ++seq); written++ }
+        }
         return PushResult(written, skipped)
     }
 
@@ -145,11 +152,12 @@ class FakeRemoteStore : RemoteStore {
             throw RemoteException.Network(IOException("red cortada en la bajada (simulada)"))
         }
         val json = kotlinx.serialization.json.Json
-        val all = (layers.values + links.values + templates.values + folders.values + notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
+        val all = (recordings.values + layers.values + links.values + templates.values + folders.values + notebooks.values + pages.values + elements.values + tags.values + tombstones.values)
             .filter { it.seq > cursor.seq }.sortedBy { it.seq }
         val page = all.take(limit)
         val items = page.map { row ->
             when (val v = row.value) {
+                is RecordingDto -> RemoteItem("RECORDING", json.encodeToJsonElement(RecordingDto.serializer(), v).jsonObject)
                 is LayerDto -> RemoteItem("LAYER", json.encodeToJsonElement(LayerDto.serializer(), v).jsonObject)
                 is LinkDto -> RemoteItem("LINK", json.encodeToJsonElement(LinkDto.serializer(), v).jsonObject)
                 is TemplateDto -> RemoteItem("TEMPLATE", json.encodeToJsonElement(TemplateDto.serializer(), v).jsonObject)

@@ -183,6 +183,8 @@ interface LayerDao {
 
 class ElementLayerRow(val id: Long, val layerId: Long?)
 
+class ElementAudioRow(val id: Long, val audioUid: String, val audioMs: Long)
+
 /** Grabaciones de audio (Etapa 30a). */
 @Dao
 interface RecordingDao {
@@ -385,6 +387,10 @@ class TextRow(
 
 @Dao
 interface ElementDao {
+    /** Etapa 30b: el momento de la grabación de cada trazo de la hoja que lo tiene. */
+    @Query("SELECT id, audioUid, audioMs FROM element WHERE pageId = :pageId AND audioUid IS NOT NULL AND audioMs IS NOT NULL")
+    suspend fun audioOfPage(pageId: Long): List<ElementAudioRow>
+
     @Query(
         "SELECT e.id, e.zIndex, x.* FROM element e JOIN text_data x ON x.elementId = e.id " +
             "WHERE e.pageId = :pageId"

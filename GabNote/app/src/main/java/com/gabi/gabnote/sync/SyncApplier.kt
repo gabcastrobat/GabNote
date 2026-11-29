@@ -372,6 +372,7 @@ class SyncApplier(
             ElementEntity(
                 id = id, pageId = page.id, type = type, zIndex = e.zIndex, left = e.left, top = e.top,
                 right = e.right, bottom = e.bottom, createdAt = e.createdAt, uid = e.uid, layerId = layerId,
+                audioUid = e.audioUid?.takeIf { e.audioMs != null }, audioMs = e.audioMs?.takeIf { e.audioUid != null },
             )
         )
         val d = e.data

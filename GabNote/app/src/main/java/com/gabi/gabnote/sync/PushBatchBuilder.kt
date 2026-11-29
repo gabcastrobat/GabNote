@@ -143,6 +143,7 @@ class PushBatchBuilder(private val dao: SyncDao) {
                             uid = e.uid, notebookUid = r.notebookUid, pageUid = r.pageUid, type = e.type.name,
                             zIndex = e.zIndex, left = e.left, top = e.top, right = e.right, bottom = e.bottom,
                             createdAt = e.createdAt, data = data, inputsB64 = inputs, layerUid = r.layerUid,
+                            audioUid = e.audioUid, audioMs = e.audioMs,
                         )
                     }
                 }

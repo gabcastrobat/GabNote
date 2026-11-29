@@ -63,6 +63,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
     // v13 (Etapa 28) agrega la tabla link (enlaces).
     // v14 (Etapa 29a) agrega la tabla layer y element.layerId (null = capa Principal: todo lo de antes).
     // v15 (Etapa 30a) agrega la tabla recording (grabaciones de audio).
+    // v16 (Etapa 30b) agrega element.audioUid/audioMs (null en lo de antes y en lo escrito sin grabar).
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -77,6 +78,7 @@ import com.gabi.gabnote.data.entity.StrokeDataEntity
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 13, to = 14),
         AutoMigration(from = 14, to = 15),
+        AutoMigration(from = 15, to = 16),
     ],
 )
 abstract class GabNoteDatabase : RoomDatabase() {
@@ -96,7 +98,7 @@ abstract class GabNoteDatabase : RoomDatabase() {
 
     companion object {
         /** Versión del esquema. El backup (Etapa 21) la compara con la de un .zip antes de restaurarlo. */
-        const val VERSION = 15
+        const val VERSION = 16
 
         fun create(context: Context): GabNoteDatabase =
             Room.databaseBuilder(context, GabNoteDatabase::class.java, "gabnote.db")

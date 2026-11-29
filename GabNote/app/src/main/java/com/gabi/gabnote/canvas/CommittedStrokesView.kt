@@ -41,6 +41,46 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             invalidate()
         }
 
+    /**
+     * Etapa 30b: lo que suena. Los trazos de esa grabación que todavía no suenan se ven tenues y
+     * los que acaban de sonar, con un resaltado amarillo. Solo se redibuja cuando algún trazo
+     * cambia de estado (no a cada avance del reproductor).
+     */
+    var audio: AudioPlayback? = null
+        set(value) {
+            val before = audioState(field)
+            field = value
+            if (audioState(value) != before) invalidate()
+        }
+
+    /** Cuántos trazos de la grabación ya sonaron y cuántos dejaron de estar resaltados. */
+    private fun audioState(a: AudioPlayback?): Triple<String, Int, Int>? {
+        val doc = document ?: return null
+        if (a == null) return null
+        var played = 0
+        var done = 0
+        for (s in doc.audioOf.values) if (s.uid == a.uid) {
+            if (s.ms <= a.positionMs) played++
+            if (s.ms <= a.positionMs - LIT_MS) done++
+        }
+        return Triple(a.uid, played, done)
+    }
+
+    /** 0 = normal, 1 = todavía no suena (tenue), 2 = acaba de sonar (resaltado). */
+    private fun audioClass(doc: PageDocument, item: InkItem): Int {
+        val a = audio ?: return 0
+        val s = doc.audioOf[item.id] ?: return 0
+        if (s.uid != a.uid) return 0
+        return when {
+            s.ms > a.positionMs -> 1
+            s.ms > a.positionMs - LIT_MS -> 2
+            else -> 0
+        }
+    }
+
+    private val audioHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFD54F }
+    private val haloRect = RectF()
+
     /** Etapa 28: enlaces de la hoja (zona con subrayado suave y 🔗). */
     var links: List<com.gabi.gabnote.data.entity.LinkEntity> = emptyList()
         set(value) {
@@ -293,19 +333,21 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         visiblePage.inset(-CULL_MARGIN, -CULL_MARGIN)
         val visibleItems = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
         // Etapa 29a: capa por capa, de abajo arriba; dentro de cada una, el orden de siempre.
-        for (group in LayerInfo.visibleGroups(visibleItems, layers) { doc.layerKey(it) }) drawGroup(canvas, group, base, preview)
+        for (group in LayerInfo.visibleGroups(visibleItems, layers) { doc.layerKey(it) }) drawGroup(canvas, doc, group, base, preview)
     }
 
-    private fun drawGroup(canvas: Canvas, items: List<PageItem>, base: Matrix, preview: Boolean) {
+    private fun drawGroup(canvas: Canvas, doc: PageDocument, items: List<PageItem>, base: Matrix, preview: Boolean) {
         fun matrixOf(item: PageItem) = if (preview && item.id in movingIds) combined else base
         for (item in items) if (item is ImageItem) drawImage(canvas, item, matrixOf(item))
+        // Etapa 30b: lo que acaba de sonar, con un resaltado debajo.
+        if (audio != null) for (item in items) if (item is InkItem && audioClass(doc, item) == 2) drawHalo(canvas, item, matrixOf(item))
         // Sobre una página PDF el resaltador se mezcla "multiplicando": tiñe el papel pero el
         // texto impreso de abajo queda negro y nítido, como un resaltador de verdad.
         val multiply = pdf != null && pdfPage != null && items.any { it is InkItem && it.pen.isHighlighter }
         if (multiply) canvas.saveLayer(null, HighlighterBlend.paint)
-        for (item in items) if (item is InkItem && item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        drawInks(canvas, doc, items.filter { it is InkItem && it.pen.isHighlighter }, ::matrixOf)
         if (multiply) canvas.restore()
-        for (item in items) if (item is InkItem && !item.pen.isHighlighter) drawStroke(canvas, item, matrixOf(item))
+        drawInks(canvas, doc, items.filter { it is InkItem && !it.pen.isHighlighter }, ::matrixOf)
         for (item in items) if (item is TextItem) drawText(canvas, item, matrixOf(item))
         for (item in items) if (item is TapeItem) {
             canvas.save()
@@ -313,6 +355,29 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             Tapes.draw(canvas, item, covered = item.id !in revealedTapes)
             canvas.restore()
         }
+    }
+
+    /** Trazos en orden; con audio, los que todavía no suenan van juntos en una capa tenue. */
+    private fun drawInks(canvas: Canvas, doc: PageDocument, inks: List<PageItem>, matrixOf: (PageItem) -> Matrix) {
+        if (audio == null) {
+            for (item in inks) drawStroke(canvas, item as InkItem, matrixOf(item))
+            return
+        }
+        val (later, now) = inks.partition { audioClass(doc, it as InkItem) == 1 }
+        for (item in now) drawStroke(canvas, item as InkItem, matrixOf(item))
+        if (later.isEmpty()) return
+        canvas.saveLayerAlpha(null, FADED_ALPHA)
+        for (item in later) drawStroke(canvas, item as InkItem, matrixOf(item))
+        canvas.restore()
+    }
+
+    private fun drawHalo(canvas: Canvas, item: InkItem, matrix: Matrix) {
+        val b = item.bounds ?: return
+        haloRect.set(b.xMin - HALO_PAD, b.yMin - HALO_PAD, b.xMax + HALO_PAD, b.yMax + HALO_PAD)
+        canvas.save()
+        canvas.concat(matrix)
+        canvas.drawRoundRect(haloRect, HALO_PAD, HALO_PAD, audioHalo)
+        canvas.restore()
     }
 
     private val clipScreen = Rect()
@@ -397,5 +462,10 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     private companion object {
         /** Margen (unidades de la hoja) para no cortar el borde de lo que asoma. */
         const val CULL_MARGIN = 40f
+
+        /** Etapa 30b: un trazo queda resaltado 1.5 s después de sonar; los que faltan, al 25 %. */
+        const val LIT_MS = 1_500L
+        const val FADED_ALPHA = 64
+        const val HALO_PAD = 10f
     }
 }

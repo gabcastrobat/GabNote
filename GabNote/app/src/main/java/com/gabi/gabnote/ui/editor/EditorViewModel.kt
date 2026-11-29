@@ -151,6 +151,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Trazos con audio (Etapa 30b) ------------------------------------------------------------
+
+    /** Mientras se graba este cuaderno: la grabación y el momento actual (para los trazos nuevos). */
+    private val audioClock: () -> com.gabi.gabnote.canvas.AudioStamp? = {
+        val a = com.gabi.gabnote.audio.Recorder.active.value
+        if (a != null && a.notebookId == notebookId) {
+            com.gabi.gabnote.canvas.AudioStamp(a.uid, android.os.SystemClock.elapsedRealtime() - a.startedAt)
+        } else {
+            null
+        }
+    }
+
+    /** Lo que suena ahora (para resaltar los trazos): grabación abierta y posición. */
+    val audioPlayback: com.gabi.gabnote.canvas.AudioPlayback?
+        get() {
+            val id = player.currentId ?: return null
+            val rec = recordings.firstOrNull { it.id == id } ?: return null
+            return com.gabi.gabnote.canvas.AudioPlayback(rec.uid, player.positionMs)
+        }
+
+    /**
+     * Toque con el dedo en un trazo con audio: con el reproductor abierto, salta a ese momento
+     * (abre su grabación si era otra). Devuelve false si no hizo nada (el toque sigue su camino).
+     */
+    fun seekToStroke(stamp: com.gabi.gabnote.canvas.AudioStamp): Boolean {
+        if (player.currentId == null && player.downloadingId == null) return false
+        val rec = recordings.firstOrNull { it.uid == stamp.uid } ?: return false
+        player.playAt(rec, stamp.ms)?.let { message = it }
+        return true
+    }
+
     // ---- Capas (Etapa 29a) -----------------------------------------------------------------------
 
     /** Capas de la hoja actual, de abajo arriba (siempre está la Principal). */
@@ -788,12 +819,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loadJob = viewModelScope.launch {
             val items = loadItems(page.id)
             val layerMap = repository.elementLayers(page.id)
+            val audioMap = repository.elementAudio(page.id)
             lateinit var doc: PageDocument
             doc = PageDocument(items, idSource = repository::newElementId) { change ->
-                repository.persist(notebook, page.id, change, doc.layerOf)
+                repository.persist(notebook, page.id, change, doc.layerOf, doc.audioOf)
             }
             // Etapa 29a: la capa de cada elemento.
             doc.layerOf.putAll(layerMap)
+            // Etapa 30b: el momento de la grabación de cada trazo, y el reloj mientras se graba.
+            doc.audioOf.putAll(audioMap)
+            doc.audioClock = audioClock
             loaded[page.id] = doc
             configureLayers(doc)
             if (currentPage?.id == page.id) document = doc
@@ -820,6 +855,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val items = if (added.isEmpty()) emptyList() else loadItems(pageId).filter { it.id in added }
                 // Etapa 29a: lo que llegó, en su capa.
                 if (items.isNotEmpty()) doc.layerOf.putAll(repository.elementLayers(pageId).filterKeys { it in added })
+                if (items.isNotEmpty()) doc.audioOf.putAll(repository.elementAudio(pageId).filterKeys { it in added })
                 doc.applyRemote(removed, items)
             }
         }

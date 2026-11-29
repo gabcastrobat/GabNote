@@ -125,6 +125,11 @@ fun EditorScreen(
         if (uri != null) vm.chooseStickerFolder(uri)
     }
 
+    // Etapa 30b: lo que suena va al lienzo sin recomponer la pantalla (avanza 4 veces por segundo).
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { canvasRef to vm.audioPlayback }.collect { (canvas, playback) -> canvas?.audio = playback }
+    }
+
     // Llegar a una etiqueta: cuando la hoja ya está en pantalla, parpadea la zona.
     LaunchedEffect(vm.zoneToFlash, vm.document) {
         val zone = vm.zoneToFlash ?: return@LaunchedEffect
@@ -193,6 +198,8 @@ fun EditorScreen(
                     onEditLink = { link -> vm.editingLink = link }
                     // Etapa 29a.
                     onBlocked = { vm.message = "La capa activa está oculta o bloqueada (🗂️ Capas)" }
+                    // Etapa 30b.
+                    onAudioStroke = vm::seekToStroke
                     onBeautify = { strokes, area -> vm.startBeautify(strokes, area) }
                     // Etapa 22: al abrir un cuadro de texto, la barra muestra su estilo.
                     onTextEditing = { style ->

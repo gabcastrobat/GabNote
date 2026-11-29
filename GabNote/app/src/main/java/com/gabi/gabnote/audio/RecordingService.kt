@@ -40,7 +40,15 @@ object Recorder {
     const val MAX_MS = 120 * 60 * 1000
 
     /** La grabación en curso. [startedAt] es de [SystemClock.elapsedRealtime]. */
-    data class Active(val notebookId: Long, val notebookTitle: String, val file: String, val startedAt: Long, val createdAt: Long)
+    data class Active(
+        val notebookId: Long,
+        val notebookTitle: String,
+        val file: String,
+        val startedAt: Long,
+        val createdAt: Long,
+        /** Etapa 30b: uid que tendrá la grabación (los trazos lo guardan mientras se graba). */
+        val uid: String,
+    )
 
     private val _active = MutableStateFlow<Active?>(null)
     val active: StateFlow<Active?> = _active
@@ -162,7 +170,10 @@ class RecordingService : Service() {
             return
         }
         recorder = rec
-        current = Recorder.Active(notebookId, title, name, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        current = Recorder.Active(
+            notebookId, title, name, SystemClock.elapsedRealtime(), System.currentTimeMillis(),
+            uid = com.gabi.gabnote.data.entity.newUid(),
+        )
         Recorder.set(current)
     }
 
@@ -188,7 +199,7 @@ class RecordingService : Service() {
             } else {
                 val duration = durationOf(file) ?: elapsed
                 try {
-                    (application as GabNoteApp).repository.addRecording(active.notebookId, active.file, duration, active.createdAt)
+                    (application as GabNoteApp).repository.addRecording(active.notebookId, active.file, duration, active.createdAt, active.uid)
                     Recorder.say(listOfNotNull(note, "🎙️ Grabación guardada (${Recorder.format(duration)})").joinToString(". "))
                 } catch (e: Exception) {
                     // Por ejemplo, el cuaderno se borró mientras se grababa.

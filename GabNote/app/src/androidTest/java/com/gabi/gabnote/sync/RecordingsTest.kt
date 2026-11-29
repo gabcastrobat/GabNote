@@ -156,6 +156,11 @@ class RecordingsTest {
                     assertNull(player.toggle(RecordingEntity(id = 1, notebookId = 1, file = name, durationMs = duration, createdAt = 0)))
                     assertTrue(player.playing)
                     assertEquals(1L, player.currentId)
+                    // Etapa 30b: tocar un trazo hecho en el segundo 1.5 empieza 1 s antes.
+                    val rec = RecordingEntity(id = 1, notebookId = 1, file = name, durationMs = duration, createdAt = 0)
+                    assertNull(player.playAt(rec, 1_500))
+                    assertEquals(500L, player.positionMs)
+                    assertTrue(player.playing)
                     player.forward()
                     assertEquals(player.durationMs, player.positionMs)
                     player.release()

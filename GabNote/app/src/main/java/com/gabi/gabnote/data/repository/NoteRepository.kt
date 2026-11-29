@@ -488,6 +488,11 @@ class NoteRepository(private val db: GabNoteDatabase) {
 
     suspend fun layersOf(pageId: Long): List<com.gabi.gabnote.data.entity.LayerEntity> = run { db.layerDao().forPage(pageId) }
 
+    /** Etapa 30b: el momento de la grabación de cada trazo de la hoja que lo tiene. */
+    suspend fun elementAudio(pageId: Long): Map<Long, com.gabi.gabnote.canvas.AudioStamp> = run {
+        db.elementDao().audioOfPage(pageId).associate { it.id to com.gabi.gabnote.canvas.AudioStamp(it.audioUid, it.audioMs) }
+    }
+
     /** Etapa 29b: capas ocultas en el cuaderno (lo pendiente de guardar ya cuenta). */
     suspend fun hiddenLayers(notebookId: Long): Int = run { db.layerDao().hiddenInNotebook(notebookId) }
 
@@ -551,11 +556,14 @@ class NoteRepository(private val db: GabNoteDatabase) {
         db.recordingDao().observeForNotebook(notebookId)
 
     /** Guarda una grabación terminada ([file] ya está en filesDir/recordings). Devuelve su id. */
-    suspend fun addRecording(notebookId: Long, file: String, durationMs: Long, createdAt: Long): Long = run {
+    suspend fun addRecording(
+        notebookId: Long, file: String, durationMs: Long, createdAt: Long,
+        uid: String = com.gabi.gabnote.data.entity.newUid(),
+    ): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
             val rec = com.gabi.gabnote.data.entity.RecordingEntity(
-                notebookId = notebookId, file = file, durationMs = durationMs, createdAt = createdAt,
+                notebookId = notebookId, file = file, durationMs = durationMs, createdAt = createdAt, uid = uid,
             )
             val id = db.recordingDao().insert(rec)
             db.notebookDao().touch(notebookId, now)
@@ -668,7 +676,10 @@ class NoteRepository(private val db: GabNoteDatabase) {
      * Guarda un cambio de la hoja (sin esperar). Se llama desde el hilo principal. [layers]: la capa
      * de cada elemento (Etapa 29a; sin entrada = Principal).
      */
-    fun persist(notebookId: Long, pageId: Long, change: Change, layers: Map<Long, Long?> = emptyMap()) {
+    fun persist(
+        notebookId: Long, pageId: Long, change: Change, layers: Map<Long, Long?> = emptyMap(),
+        audio: Map<Long, com.gabi.gabnote.canvas.AudioStamp> = emptyMap(),
+    ) {
         val now = System.currentTimeMillis()
         val removedIds = change.removed.map { it.id }
         val elements = change.added.map { item ->
@@ -684,6 +695,8 @@ class NoteRepository(private val db: GabNoteDatabase) {
                 },
                 zIndex = item.z,
                 layerId = layers[item.id],
+                audioUid = audio[item.id]?.uid,
+                audioMs = audio[item.id]?.ms,
                 left = b?.left ?: 0f,
                 top = b?.top ?: 0f,
                 right = b?.right ?: 0f,

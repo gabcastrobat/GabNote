@@ -29,7 +29,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **28 Hipervínculos** — Enlaces dentro de la hoja hacia otra hoja, otro cuaderno o una página web.
 - [x] **29a Capas** — Varias capas por hoja que se pueden mostrar, ocultar y bloquear.
 - [x] **29b Mover entre capas** — Pasar elementos seleccionados de una capa a otra.
-- [ ] **30a Grabar audio** — Grabar audio desde el cuaderno y reproducirlo después.
+- [x] **30a Grabar audio** — Grabar audio desde el cuaderno y reproducirlo después.
 - [ ] **30b Trazos sincronizados con audio** — Al tocar un trazo, reproducir el audio desde el momento en que se escribió.
 - [ ] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
 - [ ] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.

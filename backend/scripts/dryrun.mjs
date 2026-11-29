@@ -72,6 +72,16 @@ try {
     const dr = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: r, kind: 'RECORDING', deleted_at: 2 }] })]);
     console.log('borrar grabación:', JSON.stringify(dr.rows[0].r), '; quedan:', (await c.query('select count(*) from recording')).rows[0].count);
   }
+  if ((await c.query(`select 1 from information_schema.columns where table_name = 'element' and column_name = 'audio_ms'`)).rowCount) {
+    const pg = (await c.query('select uid, notebook_uid from page limit 1')).rows[0];
+    const e = '00000000-0000-4000-8000-000000000031';
+    const r = '00000000-0000-4000-8000-000000000032';
+    const pe = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ elements: [{
+      uid: e, notebook_uid: pg.notebook_uid, page_uid: pg.uid, type: 'STROKE', z_index: 0, left: 1, top: 2, right: 3, bottom: 4,
+      created_at: 1, data: {}, inputs_b64: '', layer_uid: null, audio_uid: r, audio_ms: 12345 }] })]);
+    console.log('push trazo con audio:', JSON.stringify(pe.rows[0].r), '; guardado:',
+      (await c.query('select audio_uid, audio_ms from element where uid = $1', [e])).rows[0]);
+  }
   const del = await c.query(`select sync_push($1::jsonb) r`, [JSON.stringify({ deletes: [{ uid: f, kind: 'FOLDER', deleted_at: 2 }] })]);
   console.log('borrar carpeta:', JSON.stringify(del.rows[0].r), '; quedan carpetas:', (await c.query('select count(*) from folder')).rows[0].count);
 } finally {

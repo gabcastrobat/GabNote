@@ -137,6 +137,9 @@ data class ElementEntity(
     @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
     /** Etapa 29a: su capa (id de [LayerEntity]); null = la capa "Principal" de su hoja. */
     @ColumnInfo(defaultValue = "NULL") val layerId: Long? = null,
+    /** Etapa 30b: grabación (uid) durante la que se hizo el trazo, y en qué momento (ms). */
+    @ColumnInfo(defaultValue = "NULL") val audioUid: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val audioMs: Long? = null,
 )
 
 /**

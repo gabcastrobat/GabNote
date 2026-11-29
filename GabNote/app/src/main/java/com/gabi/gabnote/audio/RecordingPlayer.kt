@@ -65,6 +65,7 @@ class RecordingPlayer(private val context: Context, private val scope: Coroutine
             if (playing) pause() else resume()
             return null
         }
+        clearPending()
         return open(rec)
     }
 
@@ -95,6 +96,8 @@ class RecordingPlayer(private val context: Context, private val scope: Coroutine
         currentId = rec.id
         durationMs = mp.duration.toLong().coerceAtLeast(0)
         positionMs = 0
+        pendingSeek?.let { seekTo(it) }
+        pendingSeek = null
         resume()
         return null
     }
@@ -124,6 +127,32 @@ class RecordingPlayer(private val context: Context, private val scope: Coroutine
         ticker?.cancel()
         positionMs = mp.currentPosition.toLong()
     }
+
+    /**
+     * Etapa 30b: [rec] desde [ms] (un poco antes, para oír el comienzo de la frase). Si era otra
+     * grabación la abre; si su audio no está aquí, lo pide y empieza ahí cuando llega.
+     */
+    fun playAt(rec: RecordingEntity, ms: Long): String? {
+        val target = (ms - LEAD_MS).coerceAtLeast(0)
+        if (currentId != rec.id || player == null) {
+            pendingSeek = target
+            val msg = open(rec)
+            return msg
+        }
+        seekTo(target)
+        if (!playing) resume()
+        return null
+    }
+
+    private fun seekTo(ms: Long) {
+        val mp = player ?: return
+        val t = ms.coerceIn(0, mp.duration.toLong())
+        mp.seekTo(t, MediaPlayer.SEEK_CLOSEST)
+        positionMs = t
+    }
+
+    /** Momento al que saltar cuando se abra la grabación (null = desde el principio). */
+    private var pendingSeek: Long? = null
 
     /** ⏩ 10 s (sin pasar del final). */
     fun forward() {
@@ -157,7 +186,12 @@ class RecordingPlayer(private val context: Context, private val scope: Coroutine
         downloadingId = null
     }
 
+    /** Antes de abrir otra: el salto pendiente solo vale para la que se pidió. */
+    private fun clearPending() { pendingSeek = null }
+
     companion object {
+        /** Al tocar un trazo se empieza 1 s antes. */
+        const val LEAD_MS = 1_000L
         const val SKIP_MS = 10_000
         val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
 

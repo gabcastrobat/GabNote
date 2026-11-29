@@ -183,6 +183,9 @@ data class ElementDto(
     @SerialName("inputs_b64") val inputsB64: String? = null,
     /** Etapa 29a: uid de su capa; null = la Principal de su hoja. */
     @SerialName("layer_uid") val layerUid: String? = null,
+    /** Etapa 30b: grabación y momento (ms) en que se hizo el trazo. */
+    @SerialName("audio_uid") val audioUid: String? = null,
+    @SerialName("audio_ms") val audioMs: Long? = null,
 )
 
 @Serializable

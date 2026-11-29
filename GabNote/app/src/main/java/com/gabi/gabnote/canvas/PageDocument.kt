@@ -205,6 +205,21 @@ fun ImageItem.croppedTo(r: RectF): ImageItem? {
     return copy(cx = ncx, cy = ncy, w = w * (u1 - u0), h = h * (v1 - v0), crop = newCrop)
 }
 
+/** Etapa 30b: grabación ([uid]) y momento ([ms] desde que empezó) en que se hizo un trazo. */
+data class AudioStamp(val uid: String, val ms: Long)
+
+/** Etapa 30b: grabación abierta en el reproductor ([uid]) y por dónde va ([positionMs]). */
+data class AudioPlayback(val uid: String, val positionMs: Long)
+
+/** Cuánto duró el trazo (del primer al último punto), en ms. */
+fun InkItem.durationMs(): Long {
+    val inputs = stroke.inputs
+    if (inputs.size == 0) return 0
+    val last = androidx.ink.strokes.StrokeInput()
+    inputs.populate(inputs.size - 1, last)
+    return last.elapsedTimeMillis
+}
+
 /**
  * Un cambio en la hoja: lo que se quitó y lo que se agregó. Deshacer = aplicar el inverso.
  *
@@ -264,6 +279,44 @@ class PageDocument(
         val layer = if (change.removed.isNotEmpty() && from.size == 1) from[0] else activeLayer
         for (item in change.added) if (!layerOf.containsKey(item.id)) layerOf[item.id] = layer
         layerOf.putAll(change.layers)
+        assignAudio(change)
+    }
+
+    // ---- Audio (Etapa 30b) ---------------------------------------------------------------------
+
+    /** Momento de la grabación de cada trazo que lo tiene. Se conserva al quitar (deshacer). */
+    val audioOf = HashMap<Long, AudioStamp>()
+
+    /** Si se está grabando este cuaderno: la grabación y el momento actual. */
+    var audioClock: () -> AudioStamp? = { null }
+
+    /**
+     * Trazos nuevos: si reemplazan otros (pedazos del borrador, autoforma), heredan su momento;
+     * si no, y se está grabando, el de ahora menos lo que duró el trazo (= cuando bajó el lápiz).
+     */
+    private fun assignAudio(change: Change) {
+        val added = change.added.filterIsInstance<InkItem>().filter { !audioOf.containsKey(it.id) }
+        if (added.isEmpty()) return
+        if (change.removed.isNotEmpty()) {
+            val sources = change.removed.filterIsInstance<InkItem>().filter { audioOf.containsKey(it.id) }
+            if (sources.isEmpty()) return
+            val shared = sources.map { audioOf.getValue(it.id) }.distinct().singleOrNull()
+                ?.takeIf { sources.size == change.removed.size }
+            for (item in added) {
+                // Cada pedazo, del trazo que lo contiene (el más chico si hay varios).
+                val from = shared ?: item.bounds?.let { b ->
+                    sources.filter { s ->
+                        val o = s.bounds ?: return@filter false
+                        b.xMin >= o.xMin - 1f && b.xMax <= o.xMax + 1f && b.yMin >= o.yMin - 1f && b.yMax <= o.yMax + 1f
+                    }.minByOrNull { s -> s.bounds!!.let { (it.xMax - it.xMin) * (it.yMax - it.yMin) } }
+                        ?.let { audioOf[it.id] }
+                }
+                if (from != null) audioOf[item.id] = from
+            }
+            return
+        }
+        val now = audioClock() ?: return
+        for (item in added) audioOf[item.id] = AudioStamp(now.uid, (now.ms - item.durationMs()).coerceAtLeast(0))
     }
 
     /**

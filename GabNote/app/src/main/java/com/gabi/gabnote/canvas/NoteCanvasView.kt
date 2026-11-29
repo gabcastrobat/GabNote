@@ -245,6 +245,30 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     /** Etapa 29b: "Mover a capa" del lazo, con lo seleccionado (ya sin seleccionar). */
     var onMoveToLayer: ((items: List<PageItem>) -> Unit)? = null
 
+    /** Etapa 30b: lo que suena (resalta los trazos de esa grabación). */
+    var audio: AudioPlayback?
+        get() = committed.audio
+        set(value) {
+            committed.audio = value
+        }
+
+    /**
+     * Etapa 30b: toque con el dedo sobre un trazo con audio. Devuelve true si lo usó (salta a ese
+     * momento); false deja que el toque haga lo de siempre.
+     */
+    var onAudioStroke: ((AudioStamp) -> Boolean)? = null
+
+    /** El trazo con audio bajo el dedo (el de más arriba), sin contar las capas ocultas. */
+    private fun audioStrokeAt(x: Float, y: Float): AudioStamp? {
+        val doc = document ?: return null
+        if (doc.audioOf.isEmpty()) return null
+        val p = toScreenPage(x, y)
+        val radius = 14f * density / viewport.scale
+        val hidden = layers.filter { !it.visible }.mapTo(HashSet()) { it.key }
+        val candidates = doc.inks.filter { doc.audioOf.containsKey(it.id) && doc.layerKey(it) !in hidden }
+        return Erasers.strokesHit(candidates, p[0], p[1], p[0], p[1], radius).lastOrNull()?.let { doc.audioOf[it.id] }
+    }
+
     /** "Enlazar" del lazo: zona (en la hoja) para la que se elige un destino. */
     var onLinkZone: ((RectF) -> Unit)? = null
 
@@ -1712,6 +1736,15 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             lastTapTime = 0L
             onOpenLink?.invoke(link)
             return
+        }
+        // Etapa 30b: con el reproductor abierto, un trazo con audio salta a su momento.
+        onAudioStroke?.let { jump ->
+            audioStrokeAt(x, y)?.let { stamp ->
+                if (jump(stamp)) {
+                    lastTapTime = 0L
+                    return
+                }
+            }
         }
         val isDouble = time - lastTapTime < 300 && hypot(x - lastTapX, y - lastTapY) < 40f * density
         if (isDouble) {

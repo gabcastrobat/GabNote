@@ -33,6 +33,7 @@ enum class ToolIcon(val emoji: String, val label: String) {
     MAGNIFIER("🔍", "Lupa"),
     LASER("🔴", "Láser"),
     PDF("📤", "Exportar o compartir"),
+    SIDE("📖", "Abrir al lado"),
     UNDO("↩️", "Deshacer"),
     REDO("↪️", "Rehacer"),
 

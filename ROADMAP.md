@@ -31,7 +31,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **29b Mover entre capas** — Pasar elementos seleccionados de una capa a otra.
 - [x] **30a Grabar audio** — Grabar audio desde el cuaderno y reproducirlo después.
 - [x] **30b Trazos sincronizados con audio** — Al tocar un trazo, reproducir el audio desde el momento en que se escribió.
-- [ ] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
+- [x] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
 - [ ] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.
 - [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
 - [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura.

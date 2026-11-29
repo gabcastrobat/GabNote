@@ -102,6 +102,19 @@ class PdfExporter(private val context: Context) {
      * de [MAX_PNG_PIXELS].
      */
     fun exportPng(page: Page, pdf: File?, includeTapes: Boolean, out: OutputStream, scale: Float = PNG_SCALE) {
+        val bmp = renderPage(page, pdf, includeTapes, scale)
+        try {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    /**
+     * La hoja dibujada en un Bitmap a [scale] veces su tamaño (lo usan el PNG y, desde la Etapa 32,
+     * el panel de material al lado). Quien la pide la recicla cuando ya no la usa.
+     */
+    fun renderPage(page: Page, pdf: File?, includeTapes: Boolean, scale: Float): Bitmap {
         val fd = pdf?.takeIf { it.exists() && page.pdfPage != null }?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
         val source = fd?.let { PdfRenderer(it) }
         try {
@@ -151,9 +164,10 @@ class PdfExporter(private val context: Context) {
                 for (group in LayerInfo.visibleGroups(items, layers) { page.itemLayers[it.id] }) {
                     raster.drawItems(canvas, group, m, overPdf = pdfIndex != null)
                 }
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            } finally {
+                return bmp
+            } catch (e: Throwable) {
                 bmp.recycle()
+                throw e
             }
         } finally {
             source?.close()

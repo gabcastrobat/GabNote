@@ -85,6 +85,7 @@ fun Toolbar(
     onBeautify: () -> Unit,
     onExportPdf: () -> Unit,
     onPaste: () -> Unit = {},
+    onOpenSide: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tool = vm.tool
@@ -137,6 +138,8 @@ fun Toolbar(
             EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = vm::toggleMagnifier)
             EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser() })
             EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = onExportPdf)
+            // Etapa 32: material al lado (tocarlo con el panel abierto lo cierra).
+            EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = onOpenSide)
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
             // Etapa 19: alternar modo dedo (en la tablet con lápiz viene apagado).
@@ -175,6 +178,7 @@ fun CompactToolbar(
     onBeautify: () -> Unit,
     onExportPdf: () -> Unit,
     onPaste: () -> Unit = {},
+    onOpenSide: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tool = vm.tool
@@ -246,6 +250,7 @@ fun CompactToolbar(
                     EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = { vm.toggleMagnifier(); close() })
                     EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
                     EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = { close(); onExportPdf() })
+                    EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = { close(); onOpenSide() })
                 }
             }
         }

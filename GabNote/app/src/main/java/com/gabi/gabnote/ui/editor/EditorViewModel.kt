@@ -617,6 +617,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close() {
         player.release()
+        side.close()
         commitPendingDelete()
         notebookId = null
         document = null
@@ -629,6 +630,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         player.release()
+        side.close()
         clipboard.removeListener(clipListener)
         commitPendingDelete()
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
@@ -879,6 +881,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
     private suspend fun loadItems(pageId: Long): List<PageItem> = repository.itemsForPage(pageId)
+
+    // ---- Material al lado (Etapa 32) ------------------------------------------------------------
+
+    /** Un PDF u otro cuaderno, solo para leer, en un panel a la derecha. */
+    val side = SideMaterial(app, repository, viewModelScope) { templates.value.associate { it.id to it.file } }
+        .also { it.onError = { msg -> message = msg } }
+
+    /** 📖: abre la lista para elegir o, si ya hay algo al lado, lo cierra. */
+    fun toggleSide() {
+        if (side.source != null) side.close() else side.choosing = true
+    }
 
     // ---- Exportar (Etapas 15 y 31) ------------------------------------------------------------
 

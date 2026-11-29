@@ -66,7 +66,13 @@ fun EditorScreen(
     LaunchedEffect(notebookId) { vm.open(notebookId) }
     BackHandler(onBack = onBack)
     // Etapa 19: celular (pantalla chica).
-    val compact = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
+    // Disposición del celular (Etapa 19) si la ventana es angosta. Etapa 32: también si el editor
+    // queda angosto por el material al lado (o por la pantalla dividida de Android).
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val editorWidthDp = config.screenWidthDp.toFloat().let { w ->
+        if (vm.side.source != null) w * (1f - vm.side.fractionFor(w)) - SideMaterial.DIVIDER_DP else w
+    }
+    val compact = config.smallestScreenWidthDp < 600 || editorWidthDp < 600f
     LaunchedEffect(compact) { if (compact) vm.offerHandwritingModelOnce() }
     // Etapa 18: el cuaderno se borró en otro dispositivo (borrar gana): de vuelta a la biblioteca.
     val ctx = LocalContext.current
@@ -177,6 +183,24 @@ fun EditorScreen(
         onPauseOrDispose { }
     }
 
+    // Etapa 32: elegir qué abrir al lado (un PDF con el selector de Android, o un cuaderno).
+    val pickSidePdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.side.openPdf(uri)
+    }
+    if (vm.side.choosing) {
+        val notebooks by vm.notebooksForLinks.collectAsState()
+        SideSourceDialog(
+            notebooks = notebooks,
+            onPdf = {
+                vm.side.choosing = false
+                runCatching { pickSidePdf.launch(arrayOf("application/pdf")) }
+                    .onFailure { vm.message = "No hay un selector de archivos disponible" }
+            },
+            onNotebook = vm.side::openNotebook,
+            onDismiss = { vm.side.choosing = false },
+        )
+    }
+
     // Etapa 28: elegir o editar el destino de un enlace.
     if (vm.linkZone != null || vm.editingLink != null) {
         val notebooks by vm.notebooksForLinks.collectAsState()
@@ -195,7 +219,8 @@ fun EditorScreen(
     // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
     androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
 
-    Box(modifier.fillMaxSize()) {
+    // Etapa 32: el editor a la izquierda y, si hay, el material al lado a la derecha.
+    SideBySide(vm.side, onChange = { vm.side.choosing = true }, modifier = modifier) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -271,6 +296,7 @@ fun EditorScreen(
                     }
                 },
                 onExportPdf = vm::startExport,
+                onOpenSide = vm::toggleSide,
                 onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS
@@ -299,6 +325,7 @@ fun EditorScreen(
                     }
                 },
                 onExportPdf = vm::startExport,
+                onOpenSide = vm::toggleSide,
                 onPaste = paste,
                 onOpenStickers = {
                     panel = if (panel == SidePanel.STICKERS) SidePanel.NONE else SidePanel.STICKERS

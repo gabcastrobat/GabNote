@@ -3,6 +3,7 @@ package com.gabi.gabnote.data.dao
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import com.gabi.gabnote.data.entity.ElementEntity
@@ -14,6 +15,11 @@ import com.gabi.gabnote.data.entity.TextDataEntity
 import com.gabi.gabnote.data.entity.NotebookEntity
 import com.gabi.gabnote.data.entity.PageEntity
 import com.gabi.gabnote.data.entity.StrokeDataEntity
+import com.gabi.gabnote.data.entity.SyncKind
+import com.gabi.gabnote.data.entity.SyncOutboxEntity
+import com.gabi.gabnote.data.entity.TombstoneEntity
+import com.gabi.gabnote.data.entity.FileOutboxEntity
+import com.gabi.gabnote.sync.FileKind
 import kotlinx.coroutines.flow.Flow
 
 /** Un cuaderno para la lista de inicio, con su cantidad de hojas. */
@@ -42,6 +48,13 @@ interface NotebookDao {
 
     @Query("SELECT pdfFile FROM notebook WHERE pdfFile IS NOT NULL")
     suspend fun allPdfFiles(): List<String>
+
+    /** Cuántos cuadernos usan esa copia del PDF (con nombre por hash, dos cuadernos pueden compartirla). */
+    @Query("SELECT COUNT(*) FROM notebook WHERE pdfFile = :file")
+    suspend fun countUsingPdf(file: String): Int
+
+    @Query("SELECT uid FROM notebook WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
 
     @Query("SELECT COALESCE(MIN(sortOrder), 0) FROM notebook")
     suspend fun minSortOrder(): Int
@@ -107,8 +120,16 @@ interface NotebookDao {
 
 @Dao
 interface PageDao {
-    @Query("SELECT * FROM page WHERE notebookId = :notebookId ORDER BY position")
+    /** En orden; si dos hojas tienen la misma posición (llegadas de dos dispositivos), decide el uid. */
+    @Query("SELECT * FROM page WHERE notebookId = :notebookId ORDER BY position, uid")
     suspend fun pagesOf(notebookId: Long): List<PageEntity>
+
+    /** Posición de la última hoja, o null si el cuaderno no tiene hojas. */
+    @Query("SELECT MAX(position) FROM page WHERE notebookId = :notebookId")
+    suspend fun maxPosition(notebookId: Long): Double?
+
+    @Query("SELECT uid FROM page WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
 
     @Insert
     suspend fun insert(page: PageEntity): Long
@@ -121,6 +142,50 @@ interface PageDao {
 
     @Query("UPDATE page SET updatedAt = :now WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
+
+    @Query("SELECT id FROM page")
+    suspend fun allIds(): List<Long>
+
+    // ---- Acciones del panel de hojas (Etapa 20b) ------------------------------------------
+
+    @Query("SELECT * FROM page WHERE id = :id")
+    suspend fun get(id: Long): PageEntity?
+
+    @Query("UPDATE page SET position = :position, updatedAt = :now WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Double, now: Long)
+
+    @Query("DELETE FROM stroke_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteStrokeDataOf(pageId: Long)
+
+    @Query("DELETE FROM image_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteImageDataOf(pageId: Long)
+
+    @Query("DELETE FROM tape_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteTapeDataOf(pageId: Long)
+
+    @Query("DELETE FROM text_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun deleteTextDataOf(pageId: Long)
+
+    @Query("DELETE FROM tag WHERE pageId = :pageId")
+    suspend fun deleteTagsOf(pageId: Long)
+
+    @Query("DELETE FROM element WHERE pageId = :pageId")
+    suspend fun deleteElementsOf(pageId: Long)
+
+    @Query("DELETE FROM page WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    /** Borra la hoja con sus elementos y etiquetas, de hijos a padre. */
+    @Transaction
+    suspend fun deleteWithContent(id: Long) {
+        deleteStrokeDataOf(id)
+        deleteImageDataOf(id)
+        deleteTapeDataOf(id)
+        deleteTextDataOf(id)
+        deleteTagsOf(id)
+        deleteElementsOf(id)
+        delete(id)
+    }
 }
 
 /** Un trazo leído de la base: columnas de element + stroke_data. */
@@ -193,8 +258,27 @@ interface ElementDao {
     @Query("SELECT file FROM image_data")
     suspend fun allImageFiles(): List<String>
 
+    // Filas completas de una hoja, para duplicarla (Etapa 20b).
+    @Query("SELECT * FROM element WHERE pageId = :pageId")
+    suspend fun elementsOfPage(pageId: Long): List<ElementEntity>
+
+    @Query("SELECT * FROM stroke_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun strokeDataOfPage(pageId: Long): List<StrokeDataEntity>
+
+    @Query("SELECT * FROM image_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun imageDataOfPage(pageId: Long): List<ImageDataEntity>
+
+    @Query("SELECT * FROM tape_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun tapeDataOfPage(pageId: Long): List<TapeDataEntity>
+
+    @Query("SELECT * FROM text_data WHERE elementId IN (SELECT id FROM element WHERE pageId = :pageId)")
+    suspend fun textDataOfPage(pageId: Long): List<TextDataEntity>
+
     @Query("SELECT COALESCE(MAX(id), 0) FROM element")
     suspend fun maxId(): Long
+
+    @Query("SELECT uid FROM element WHERE id IN (:ids)")
+    suspend fun uidsOf(ids: List<Long>): List<String>
 
     @Insert
     suspend fun insertElements(elements: List<ElementEntity>)
@@ -258,6 +342,158 @@ interface TagDao {
     @Query("DELETE FROM tag WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("SELECT uid FROM tag WHERE id = :id")
+    suspend fun uidOf(id: Long): String?
+
+    @Query("SELECT * FROM tag WHERE id = :id")
+    suspend fun get(id: Long): TagEntity?
+
     @Query("SELECT thumbFile FROM tag WHERE thumbFile IS NOT NULL")
     suspend fun allThumbFiles(): List<String>
 }
+
+/**
+ * Outbox y lápidas (Etapa 15). Se llama siempre dentro de la misma transacción que el cambio
+ * local, para que nunca quede un cambio sin su registro (ni un registro sin su cambio).
+ */
+@Dao
+interface SyncDao {
+    /** Un cambio nuevo de la misma fila reemplaza al pendiente (y queda al final de la cola). */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOutbox(rows: List<SyncOutboxEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTombstones(rows: List<TombstoneEntity>)
+
+    @Query("SELECT * FROM sync_outbox ORDER BY id LIMIT :limit")
+    suspend fun pendingOutbox(limit: Int): List<SyncOutboxEntity>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    suspend fun outboxCount(): Int
+
+    @Query("SELECT * FROM tombstone WHERE uid = :uid")
+    suspend fun tombstone(uid: String): TombstoneEntity?
+
+    @Query("SELECT * FROM sync_outbox WHERE kind = :kind AND uid = :uid")
+    suspend fun outboxFor(kind: SyncKind, uid: String): SyncOutboxEntity?
+
+    @Query("SELECT COUNT(*) FROM sync_outbox")
+    fun observeOutboxCount(): Flow<Int>
+
+    /** Quita solo esas filas: si una fila cambió mientras se subía, tiene otro id y se queda. */
+    @Query("DELETE FROM sync_outbox WHERE id IN (:ids)")
+    suspend fun deleteOutbox(ids: List<Long>)
+
+    // ---- Lo que se sube, leído por uid con los uid de sus padres ----------------------------
+
+    @Query("SELECT * FROM notebook WHERE uid IN (:uids)")
+    suspend fun notebooksByUid(uids: List<String>): List<NotebookEntity>
+
+    @Query(
+        "SELECT p.*, n.uid AS notebookUid FROM page p JOIN notebook n ON n.id = p.notebookId " +
+            "WHERE p.uid IN (:uids)"
+    )
+    suspend fun pagesByUid(uids: List<String>): List<PageSyncRow>
+
+    @Query(
+        "SELECT e.*, p.uid AS pageUid, n.uid AS notebookUid FROM element e " +
+            "JOIN page p ON p.id = e.pageId JOIN notebook n ON n.id = p.notebookId WHERE e.uid IN (:uids)"
+    )
+    suspend fun elementsByUid(uids: List<String>): List<ElementSyncRow>
+
+    @Query(
+        "SELECT t.*, p.uid AS pageUid, n.uid AS notebookUid FROM tag t " +
+            "JOIN page p ON p.id = t.pageId JOIN notebook n ON n.id = t.notebookId WHERE t.uid IN (:uids)"
+    )
+    suspend fun tagsByUid(uids: List<String>): List<TagSyncRow>
+
+    @Query("SELECT * FROM stroke_data WHERE elementId IN (:ids)")
+    suspend fun strokeData(ids: List<Long>): List<StrokeDataEntity>
+
+    @Query("SELECT * FROM image_data WHERE elementId IN (:ids)")
+    suspend fun imageData(ids: List<Long>): List<ImageDataEntity>
+
+    @Query("SELECT * FROM tape_data WHERE elementId IN (:ids)")
+    suspend fun tapeData(ids: List<Long>): List<TapeDataEntity>
+
+    @Query("SELECT * FROM text_data WHERE elementId IN (:ids)")
+    suspend fun textData(ids: List<Long>): List<TextDataEntity>
+
+    @Query("SELECT * FROM tombstone WHERE uid IN (:uids)")
+    suspend fun tombstonesByUid(uids: List<String>): List<TombstoneEntity>
+
+    // ---- Carga inicial: todo lo que existe entra al outbox (sin pisar borrados pendientes) ----
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'NOTEBOOK', uid, 'UPSERT', :now FROM notebook ORDER BY id")
+    suspend fun seedNotebooks(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'PAGE', uid, 'UPSERT', :now FROM page ORDER BY notebookId, position")
+    suspend fun seedPages(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'ELEMENT', uid, 'UPSERT', :now FROM element ORDER BY pageId, zIndex, id")
+    suspend fun seedElements(now: Long)
+
+    @Query("INSERT OR IGNORE INTO sync_outbox (kind, uid, op, createdAt) SELECT 'TAG', uid, 'UPSERT', :now FROM tag ORDER BY id")
+    suspend fun seedTags(now: Long)
+
+    // ---- Archivos pendientes de subir (Etapa 17) ----------------------------------------------
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertFiles(rows: List<FileOutboxEntity>)
+
+    @Query("SELECT * FROM file_outbox WHERE kind IN (:kinds) ORDER BY createdAt LIMIT :limit")
+    suspend fun pendingFiles(kinds: List<FileKind>, limit: Int): List<FileOutboxEntity>
+
+    @Query("DELETE FROM file_outbox WHERE kind = :kind AND name = :name")
+    suspend fun deleteFile(kind: FileKind, name: String)
+
+    @Query("SELECT COUNT(*) FROM file_outbox WHERE kind IN (:kinds)")
+    suspend fun fileCount(kinds: List<FileKind>): Int
+
+    @Query("SELECT COUNT(*) FROM file_outbox")
+    fun observeFileCount(): Flow<Int>
+
+    @Query("SELECT name FROM file_outbox")
+    suspend fun allPendingFileNames(): List<String>
+
+    /** ¿Alguna fila usa todavía este archivo? */
+    @Query(
+        "SELECT (SELECT COUNT(*) FROM image_data WHERE file = :name) + " +
+            "(SELECT COUNT(*) FROM tag WHERE thumbFile = :name) + " +
+            "(SELECT COUNT(*) FROM notebook WHERE pdfFile = :name)"
+    )
+    suspend fun fileReferences(name: String): Int
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'MEDIA', file, :now FROM image_data")
+    suspend fun seedMediaFiles(now: Long)
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'TAGS', thumbFile, :now FROM tag WHERE thumbFile IS NOT NULL")
+    suspend fun seedTagFiles(now: Long)
+
+    @Query("INSERT OR IGNORE INTO file_outbox (kind, name, createdAt) SELECT DISTINCT 'PDF', pdfFile, :now FROM notebook WHERE pdfFile IS NOT NULL")
+    suspend fun seedPdfFiles(now: Long)
+
+    @Transaction
+    suspend fun seedAllFiles(now: Long) {
+        seedMediaFiles(now)
+        seedTagFiles(now)
+        seedPdfFiles(now)
+    }
+
+    @Transaction
+    suspend fun seedAll(now: Long) {
+        seedNotebooks(now)
+        seedPages(now)
+        seedElements(now)
+        seedTags(now)
+    }
+}
+
+/** Hoja con el uid de su cuaderno, para subirla. */
+class PageSyncRow(@Embedded val page: PageEntity, val notebookUid: String)
+
+/** Elemento con los uid de su hoja y su cuaderno, para subirlo. */
+class ElementSyncRow(@Embedded val element: ElementEntity, val pageUid: String, val notebookUid: String)
+
+/** Etiqueta con los uid de su hoja y su cuaderno, para subirla. */
+class TagSyncRow(@Embedded val tag: TagEntity, val pageUid: String, val notebookUid: String)

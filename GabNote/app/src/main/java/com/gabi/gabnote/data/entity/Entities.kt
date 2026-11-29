@@ -5,9 +5,13 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
+
+/** Id global (UUID en minúsculas) de una fila: lo único que conocerá la nube. El Long sigue de clave local. */
+fun newUid(): String = UUID.randomUUID().toString()
 
 /** Cuaderno. */
-@Entity(tableName = "notebook")
+@Entity(tableName = "notebook", indices = [Index(value = ["uid"], unique = true)])
 data class NotebookEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
@@ -18,6 +22,8 @@ data class NotebookEntity(
     val updatedAt: Long,
     /** Cuaderno hecho con un PDF (Etapa 14): nombre de su copia en filesDir/pdf; si no, null. */
     @ColumnInfo(defaultValue = "NULL") val pdfFile: String? = null,
+    /** Id global para sincronizar (Etapa 15). */
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 /** Hoja de un cuaderno. El tamaño está en unidades de la hoja, no en píxeles de pantalla. */
@@ -31,13 +37,16 @@ data class NotebookEntity(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("notebookId", "position")],
+    indices = [Index("notebookId", "position"), Index(value = ["uid"], unique = true)],
 )
 data class PageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val notebookId: Long,
-    /** Orden dentro del cuaderno, desde 0. */
-    val position: Int,
+    /**
+     * Orden dentro del cuaderno (índice fraccional desde la Etapa 15: entre 2.0 y 3.0 cabe 2.5).
+     * Empates: se desempata por [uid].
+     */
+    val position: Double,
     val widthPt: Float,
     val heightPt: Float,
     /** Se usa cuando lleguen las plantillas; por ahora null. */
@@ -45,6 +54,8 @@ data class PageEntity(
     val updatedAt: Long,
     /** Página del PDF del cuaderno que va de fondo (desde 0); null en las hojas normales. */
     @ColumnInfo(defaultValue = "NULL") val pdfPage: Int? = null,
+    /** Id global para sincronizar (Etapa 15). */
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 enum class ElementType { STROKE, IMAGE, SHAPE, STICKER, TAPE, TEXT }
@@ -66,7 +77,7 @@ enum class ElementType { STROKE, IMAGE, SHAPE, STICKER, TAPE, TEXT }
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("pageId", "zIndex")],
+    indices = [Index("pageId", "zIndex"), Index(value = ["uid"], unique = true)],
 )
 data class ElementEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -78,6 +89,8 @@ data class ElementEntity(
     val right: Float,
     val bottom: Float,
     val createdAt: Long,
+    /** Id global para sincronizar (Etapa 15). */
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 /**
@@ -172,7 +185,7 @@ data class TapeDataEntity(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("notebookId"), Index("pageId")],
+    indices = [Index("notebookId"), Index("pageId"), Index(value = ["uid"], unique = true)],
 )
 data class TagEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -186,6 +199,8 @@ data class TagEntity(
     /** Miniatura de la zona (carpeta tags), o null si no se pudo guardar. */
     val thumbFile: String?,
     val createdAt: Long,
+    /** Id global para sincronizar (Etapa 15). */
+    @ColumnInfo(defaultValue = "''") val uid: String = newUid(),
 )
 
 /** Detalle de un texto embellecido: una línea con fuente manuscrita. */
@@ -212,4 +227,65 @@ data class TextDataEntity(
     val rotation: Float,
     val width: Float,
     val height: Float,
+)
+
+// ---- Sincronización (Etapa 15) -----------------------------------------------------------------
+
+/** Qué tipo de fila nombra un uid en el outbox y en las lápidas. */
+enum class SyncKind { NOTEBOOK, PAGE, ELEMENT, TAG }
+
+enum class SyncOp { UPSERT, DELETE }
+
+/**
+ * Cambio local pendiente de subir. Solo guarda qué fila cambió; el contenido se lee de la base
+ * al subir. Una fila por (kind, uid): un cambio nuevo reemplaza al anterior (un borrado gana).
+ */
+@Entity(
+    tableName = "sync_outbox",
+    indices = [Index(value = ["kind", "uid"], unique = true)],
+)
+data class SyncOutboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: SyncKind,
+    val uid: String,
+    val op: SyncOp,
+    val createdAt: Long,
+)
+
+/**
+ * Archivo pendiente de subir (Etapa 17): foto o sticker (MEDIA), miniatura de etiqueta (TAGS) o
+ * PDF. Se anota en la misma transacción que la fila que lo usa; sale al confirmarse la subida.
+ */
+@Entity(tableName = "file_outbox", primaryKeys = ["kind", "name"])
+data class FileOutboxEntity(
+    val kind: com.gabi.gabnote.sync.FileKind,
+    val name: String,
+    val createdAt: Long,
+)
+
+/**
+ * Lo bajado de la nube que todavía no se aplicó (Etapa 18): por ejemplo, una hoja que llegó
+ * antes que su cuaderno. Se guarda en la misma transacción que el cursor, así nada se pierde.
+ * [kind]: NOTEBOOK, PAGE, ELEMENT, TAG o DELETE; [body]: la fila de la nube en JSON.
+ */
+@Entity(tableName = "sync_inbox")
+data class SyncInboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,
+    val body: String,
+)
+
+/** Valores de la sincronización que deben cambiar junto con los datos (el cursor de bajada). */
+@Entity(tableName = "sync_state")
+data class SyncStateEntity(
+    @PrimaryKey val key: String,
+    val value: String,
+)
+
+/** Lápida: algo que se borró (en este dispositivo o, desde la Etapa 18, en otro). Borrar un cuaderno basta para todo su contenido. */
+@Entity(tableName = "tombstone")
+data class TombstoneEntity(
+    @PrimaryKey val uid: String,
+    val kind: SyncKind,
+    val deletedAt: Long,
 )

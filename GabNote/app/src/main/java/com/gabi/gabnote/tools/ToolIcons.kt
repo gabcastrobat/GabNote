@@ -35,6 +35,12 @@ enum class ToolIcon(val emoji: String, val label: String) {
     UNDO("↩️", "Deshacer"),
     REDO("↪️", "Rehacer"),
 
+    // Celular y modo dedo (Etapa 19)
+    FINGER_MODE("☝️", "Modo dedo: un dedo escribe, dos dedos mueven"),
+    PENS("✍️", "Plumas"),
+    TOOL_OPTIONS("⚙️", "Opciones de la herramienta"),
+    MORE("🧰", "Más herramientas"),
+
     // Opciones de cada herramienta (no venían en la lista; elegidos para no usar palabras)
     ERASER_STROKE("〰️", "Borrar trazo completo"),
     ERASER_AREA("⭕", "Borrar por área"),

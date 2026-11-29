@@ -7,16 +7,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
-import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
-import com.gabi.gabnote.data.media.MediaFiles
 import com.gabi.gabnote.tools.PageTemplate
-import com.gabi.gabnote.tools.TextFonts
-import com.gabi.gabnote.tools.Textures
 import java.io.File
 import java.io.OutputStream
 import kotlin.math.roundToInt
@@ -41,12 +36,9 @@ class PdfExporter(private val context: Context) {
     /** Una hoja para exportar. [pdfPage]: su página del PDF original, o null (hoja en blanco). */
     class Page(val items: List<PageItem>, val template: PageTemplate, val pdfPage: Int?)
 
-    private val renderer = CanvasStrokeRenderer.create(Textures.store)
     private val templates = TemplateRenderer()
+    private val raster = PageRaster(context, imageMaxSide = 2048)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
-    private val srcRect = Rect()
-    private val dstRect = RectF()
 
     /** [onPage] avisa cuántas hojas van listas. */
     fun export(pages: List<Page>, pdf: File?, includeTapes: Boolean, out: OutputStream, onPage: (Int) -> Unit) {
@@ -116,7 +108,7 @@ class PdfExporter(private val context: Context) {
             }
             val canvas = Canvas(bmp)
             templates.draw(canvas, page.template, m, bw, bh)
-            drawItems(canvas, items, m, overPdf = pdfIndex != null)
+            raster.drawItems(canvas, items, m, overPdf = pdfIndex != null)
 
             val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), index + 1).create()
             val out = document.startPage(info)
@@ -126,64 +118,6 @@ class PdfExporter(private val context: Context) {
         } finally {
             bmp.recycle()
         }
-    }
-
-    /** Mismo orden que en pantalla: fotos → resaltador → tinta → textos → cintas. */
-    private fun drawItems(canvas: Canvas, items: List<PageItem>, m: Matrix, overPdf: Boolean) {
-        for (item in items) if (item is ImageItem) drawImage(canvas, item, m)
-        val highlight = items.filter { it is InkItem && it.pen.isHighlighter }
-        if (highlight.isNotEmpty()) {
-            if (overPdf) canvas.saveLayer(null, HighlighterBlend.paint)
-            for (item in highlight) drawStroke(canvas, item as InkItem, m)
-            if (overPdf) canvas.restore()
-        }
-        for (item in items) if (item is InkItem && !item.pen.isHighlighter) drawStroke(canvas, item, m)
-        for (item in items) if (item is TextItem) drawText(canvas, item, m)
-        for (item in items) if (item is TapeItem) {
-            canvas.save()
-            canvas.concat(m)
-            // Se exporta tapando lo que cubre.
-            Tapes.draw(canvas, item, covered = true)
-            canvas.restore()
-        }
-    }
-
-    private fun drawStroke(canvas: Canvas, item: InkItem, m: Matrix) {
-        canvas.save()
-        canvas.concat(m)
-        renderer.draw(canvas, item.stroke, m)
-        canvas.restore()
-    }
-
-    private fun drawImage(canvas: Canvas, item: ImageItem, m: Matrix) {
-        val bmp = MediaFiles.load(context, item.file, maxSide = 2048) ?: return
-        canvas.save()
-        canvas.concat(m)
-        canvas.translate(item.cx, item.cy)
-        canvas.rotate(item.rotation)
-        dstRect.set(-item.w / 2, -item.h / 2, item.w / 2, item.h / 2)
-        srcRect.set(
-            (item.crop.left * bmp.width).toInt(),
-            (item.crop.top * bmp.height).toInt(),
-            (item.crop.right * bmp.width).toInt(),
-            (item.crop.bottom * bmp.height).toInt(),
-        )
-        canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint)
-        canvas.restore()
-        bmp.recycle()
-    }
-
-    private fun drawText(canvas: Canvas, item: TextItem, m: Matrix) {
-        textPaint.typeface = TextFonts.typeface(context, item.font)
-        textPaint.textSize = item.size
-        textPaint.color = item.color
-        canvas.save()
-        canvas.concat(m)
-        canvas.translate(item.cx, item.cy)
-        canvas.rotate(item.rotation)
-        val fm = textPaint.fontMetrics
-        canvas.drawText(item.text, -item.w / 2, -item.h / 2 - fm.ascent, textPaint)
-        canvas.restore()
     }
 
     /** El elemento cae entero (con 2 unidades de margen) dentro de la página del PDF. */

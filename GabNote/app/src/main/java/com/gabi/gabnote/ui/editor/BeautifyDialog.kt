@@ -39,9 +39,9 @@ fun BeautifyDialog(vm: EditorViewModel, onApply: (String) -> Unit) {
             title = { Text("Descargar el reconocimiento de español") },
             text = {
                 Text(
-                    "Para reconocer tu letra, GabNote necesita descargar una sola vez el modelo de " +
-                        "escritura en español de ML Kit (Google). Hace falta internet solo para esta " +
-                        "descarga; después funciona sin conexión.",
+                    "Para reconocer tu letra (✨ embellecer), GabNote necesita descargar una sola vez " +
+                        "el modelo de escritura en español de ML Kit (Google). Hace falta internet solo " +
+                        "para esta descarga (mejor con WiFi); después funciona sin conexión.",
                 )
             },
             confirmButton = { TextButton(onClick = vm::downloadModel) { Text("Descargar") } },

@@ -70,6 +70,40 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var document by mutableStateOf<PageDocument?>(null)
         private set
 
+    /**
+     * Modo dedo (Etapa 19): un dedo dibuja y dos navegan. Por omisión, encendido en el celular o
+     * si no hay lápiz; se recuerda lo que elija la persona en este dispositivo.
+     */
+    var fingerMode by mutableStateOf(
+        prefs.getBoolean("finger_mode", com.gabi.gabnote.ui.DeviceKind.fingerModeByDefault(app))
+    )
+        private set
+
+    fun toggleFingerMode() {
+        fingerMode = !fingerMode
+        prefs.edit().putBoolean("finger_mode", fingerMode).apply()
+        message = if (fingerMode) "☝️ Modo dedo: un dedo escribe, dos dedos mueven y pasan de hoja"
+        else "✍️ Modo lápiz: el lápiz escribe, el dedo mueve y pasa de hoja"
+    }
+
+    /**
+     * En el celular (Etapa 19): la primera vez que se abre un cuaderno se ofrece descargar el
+     * modelo de escritura en español, con aviso. Si se dice "Ahora no", se vuelve a ofrecer al
+     * usar ✨ como siempre.
+     */
+    fun offerHandwritingModelOnce() {
+        if (prefs.getBoolean("model_offered", false)) return
+        prefs.edit().putBoolean("model_offered", true).apply()
+        viewModelScope.launch {
+            val ready = runCatching { Handwriting.isModelReady() }.getOrDefault(true)
+            if (!ready && beautify == null) beautify = Beautify.AskDownload(emptyList(), RectF())
+        }
+    }
+
+    /** El cuaderno abierto se borró en otro dispositivo (Etapa 18): la pantalla vuelve a la biblioteca. */
+    var deletedRemotely by mutableStateOf(false)
+        private set
+
     val currentPage: PageEntity? get() = pages.getOrNull(pageIndex)
     val currentTemplate: PageTemplate get() = PageTemplate.fromId(currentPage?.templateId)
 
@@ -88,6 +122,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var pdf by mutableStateOf<PdfBackground?>(null)
         private set
 
+    /** El PDF del cuaderno no está en este dispositivo y se está bajando (Etapa 17). */
+    var pdfDownloading by mutableStateOf(false)
+        private set
+
+    /** Se guarda aquí: FileFetcher solo tiene una referencia débil. */
+    private val pdfArrival: (com.gabi.gabnote.sync.FileKind, String) -> Unit = { kind, name ->
+        if (kind == com.gabi.gabnote.sync.FileKind.PDF && name == pdfFileName && pdf == null && notebookId != null) {
+            pdfDownloading = false
+            pdf = PdfBackground(PdfFiles.file(getApplication(), name))
+        }
+    }
+
+    init {
+        com.gabi.gabnote.sync.FileFetcher.addListener(pdfArrival)
+        viewModelScope.launch {
+            (getApplication<Application>() as GabNoteApp).sync.remoteChanges.collect { onRemoteChanges(it) }
+        }
+    }
+
     /** Copia del PDF del cuaderno (en filesDir/pdf), o null. */
     private var pdfFileName: String? = null
 
@@ -100,19 +153,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(id: Long) {
         if (notebookId == id) return
+        commitPendingDelete()
         notebookId = id
+        deletedRemotely = false
         pages = emptyList()
         pageIndex = 0
         document = null
         loaded.clear()
         pdf?.close()
         pdf = null
+        thumbnails.releasePdf()
         viewModelScope.launch {
             repository.prepareIds()
             val notebook = repository.notebook(id)
             notebookTitle = notebook?.title.orEmpty()
             pdfFileName = notebook?.pdfFile
-            notebook?.pdfFile?.let { pdf = PdfBackground(PdfFiles.file(getApplication(), it)) }
+            pdfDownloading = false
+            notebook?.pdfFile?.let { name ->
+                val file = PdfFiles.file(getApplication(), name)
+                if (file.exists()) {
+                    pdf = PdfBackground(file)
+                } else {
+                    // Descarga perezosa: el PDF baja al abrir el cuaderno, solo con WiFi.
+                    pdfDownloading = true
+                    com.gabi.gabnote.sync.FileFetcher.need(getApplication(), com.gabi.gabnote.sync.FileKind.PDF, name)
+                }
+            }
             pages = repository.pagesOf(id)
             showPage(0)
         }
@@ -121,14 +187,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        commitPendingDelete()
         notebookId = null
         document = null
         loaded.clear()
         pdf?.close()
         pdf = null
+        thumbnails.releasePdf()
+        pdfDownloading = false
     }
 
     override fun onCleared() {
+        commitPendingDelete()
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
         pdf?.close()
         super.onCleared()
     }
@@ -147,13 +218,145 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         busy = true
         viewModelScope.launch {
             try {
-                val page = repository.addPage(id, pages.size, currentTemplate)
+                val page = repository.addPage(id, currentTemplate)
                 pages = pages + page
                 showPage(pages.lastIndex)
             } finally {
                 busy = false
             }
         }
+    }
+
+    // ---- Panel de hojas (Etapa 20a) -----------------------------------------------------------
+
+    val thumbnails = (app as GabNoteApp).thumbnails
+
+    /** Copia del PDF del cuaderno (para dibujar las miniaturas de sus hojas), o null. */
+    val pdfFile: String? get() = pdfFileName
+
+    /** Lleva a la hoja [index] (desde el panel de hojas). */
+    fun goToPage(index: Int) {
+        if (!busy && index in pages.indices && index != pageIndex) showPage(index)
+    }
+
+    /**
+     * Al abrir el panel: relee las hojas para tener su updatedAt al día (dibujar lo sube en la
+     * base, no en esta lista). La lectura va después de lo pendiente de guardar.
+     */
+    fun refreshPages() {
+        val id = notebookId ?: return
+        viewModelScope.launch { reloadPages(id) }
+    }
+
+    /** Elementos de la hoja si ya está abierta (más rápido que leerlos de la base), o null. */
+    fun itemsInMemory(pageId: Long): List<PageItem>? = loaded[pageId]?.items?.toList()
+
+    // ---- Acciones del panel de hojas (Etapa 20b) ------------------------------------------
+
+    /**
+     * Ejecuta [block] (una acción sobre las hojas) de a una; al terminar relee las hojas y, si
+     * [block] devuelve una hoja, lleva a ella.
+     */
+    private fun pageAction(block: suspend (notebook: Long) -> PageEntity?) {
+        val id = notebookId ?: return
+        if (busy) return
+        commitPendingDelete()
+        busy = true
+        viewModelScope.launch {
+            try {
+                val goTo = block(id)
+                if (notebookId != id) return@launch
+                reloadPages(id)
+                goTo?.let { page -> pages.indexOfFirst { it.id == page.id }.takeIf { it >= 0 }?.let(::showPage) }
+            } catch (e: Exception) {
+                android.util.Log.e("GabNote", "Acción de hojas", e)
+                message = "No se pudo cambiar las hojas"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Hoja nueva en el lugar [index], con el formato de la hoja que está abierta. */
+    fun insertPageAt(index: Int) {
+        val template = currentTemplate
+        pageAction { nb -> repository.insertPage(nb, index, template) }
+    }
+
+    fun duplicatePage(page: PageEntity) = pageAction { nb ->
+        repository.duplicatePage(nb, page.id).also { if (it != null) message = "Hoja duplicada" }
+    }
+
+    /** Lleva la hoja [pageId] al lugar [toIndex]. Se ve enseguida; la base se pone al día después. */
+    fun movePage(pageId: Long, toIndex: Int) {
+        val from = pages.indexOfFirst { it.id == pageId }
+        if (from < 0 || busy || from == toIndex) return
+        val currentId = currentPage?.id
+        pages = pages.toMutableList().apply { add(toIndex.coerceIn(0, lastIndex), removeAt(from)) }
+        pages.indexOfFirst { it.id == currentId }.takeIf { it >= 0 }?.let { pageIndex = it }
+        pageAction { nb -> repository.movePage(nb, pageId, toIndex); null }
+    }
+
+    /** Hoja borrada que todavía se puede recuperar con "Deshacer" (5 s). [number]: era la hoja N. */
+    class PendingDelete(val notebookId: Long, val page: PageEntity, val number: Int, val wasCurrent: Boolean)
+
+    var pendingDelete by mutableStateOf<PendingDelete?>(null)
+        private set
+
+    /**
+     * Borrar: la hoja sale de la lista enseguida, pero se borra de verdad al vencer el aviso (o al
+     * salir del cuaderno o de la app). Así "Deshacer" no tiene que pelear con una lápida ya subida.
+     */
+    fun deletePage(page: PageEntity) {
+        val id = notebookId ?: return
+        if (busy) return
+        if (pages.size <= 1) {
+            message = "Un cuaderno necesita al menos una hoja"
+            return
+        }
+        commitPendingDelete()
+        val index = pages.indexOfFirst { it.id == page.id }
+        if (index < 0) return
+        val currentId = currentPage?.id
+        pendingDelete = PendingDelete(id, page, index + 1, wasCurrent = currentId == page.id)
+        pages = pages.filter { it.id != page.id }
+        if (currentId == page.id) showPage(index.coerceAtMost(pages.lastIndex))
+        else pages.indexOfFirst { it.id == currentId }.takeIf { it >= 0 }?.let { pageIndex = it }
+    }
+
+    fun undoDelete() {
+        val pending = pendingDelete ?: return
+        pendingDelete = null
+        if (notebookId != pending.notebookId) return
+        viewModelScope.launch {
+            reloadPages(pending.notebookId)
+            if (pending.wasCurrent) pages.indexOfFirst { it.id == pending.page.id }.takeIf { it >= 0 }?.let(::showPage)
+        }
+    }
+
+    /** Borra de verdad la hoja pendiente, si hay. Lo de la cola del repositorio sigue aunque se cierre la pantalla. */
+    fun commitPendingDelete() {
+        val pending = pendingDelete ?: return
+        pendingDelete = null
+        loaded.remove(pending.page.id)
+        val app = getApplication<GabNoteApp>()
+        repository.deletePageQueued(pending.notebookId, pending.page.id) { deleted ->
+            if (deleted) {
+                thumbnails.invalidate(listOf(pending.page.id))
+                // Fotos y stickers que solo estaban en esa hoja (Etapa 17: con sus protecciones).
+                app.sync.cleanUpMediaSoon()
+            }
+        }
+    }
+
+    /** Al pasar la app a segundo plano, lo pendiente se borra (si la cierran, no vuelve sola). */
+    private val stopObserver = object : androidx.lifecycle.DefaultLifecycleObserver {
+        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) = commitPendingDelete()
+    }
+
+    init {
+        // Aquí y no arriba: stopObserver ya tiene que existir.
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(stopObserver)
     }
 
     /** Dedo a la derecha: hoja anterior. */
@@ -188,44 +391,43 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
-    private suspend fun loadItems(pageId: Long): List<PageItem> {
-        run {
-            val page = pageId
-            val rows = repository.strokesForPage(page)
-            val imageRows = repository.imagesForPage(page)
-            val tapeRows = repository.tapesForPage(page)
-            val textRows = repository.textsForPage(page)
-            // Reconstruir los trazos (decodificar y calcular su forma) fuera del hilo principal.
-            val strokes = withContext(Dispatchers.Default) {
-                rows.mapNotNull { row ->
-                    runCatching {
-                        val pen = PenType.fromId(row.brushFamily)
-                        val brush = Brush.createWithColorIntArgb(Pens.family(pen), row.colorArgb, row.size, row.epsilon)
-                        InkItem(row.id, row.zIndex, pen, Stroke(brush, StrokeCodec.decode(row.inputs)),
-                            shape = row.type == com.gabi.gabnote.data.entity.ElementType.SHAPE)
-                    }.getOrNull()
-                }
-            }
-            val images = imageRows.map { r ->
-                val d = r.data
-                ImageItem(
-                    r.id, r.zIndex, d.file, sticker = r.type == ElementType.STICKER,
-                    cx = d.centerX, cy = d.centerY, w = d.width, h = d.height, rotation = d.rotation,
-                    crop = RectF(d.cropLeft, d.cropTop, d.cropRight, d.cropBottom),
-                )
-            }
-            val tapes = tapeRows.map { r ->
-                val d = r.data
-                TapeItem(r.id, r.zIndex, d.x0, d.y0, d.x1, d.y1, d.width, d.design)
-            }
-            val texts = textRows.map { r ->
-                val d = r.data
-                TextItem(r.id, r.zIndex, d.text, d.font, d.colorArgb, d.centerX, d.centerY, d.size, d.rotation, d.width, d.height)
-            }
-            return strokes + images + tapes + texts
+    // ---- Cambios de otro dispositivo (Etapa 18) ------------------------------------------------
+
+    /**
+     * Pone al día lo que está abierto sin perder el zoom, el trazo en curso ni el deshacer: en las
+     * hojas cargadas solo entra lo nuevo y sale lo borrado; la lista de hojas se recarga si cambió.
+     */
+    private fun onRemoteChanges(c: com.gabi.gabnote.sync.RemoteChanges) {
+        val id = notebookId ?: return
+        if (id in c.deletedNotebooks) {
+            deletedRemotely = true
+            return
         }
+        for ((pageId, doc) in loaded.entries.toList()) {
+            val removed = c.removed[pageId].orEmpty()
+            val added = c.added[pageId].orEmpty()
+            if (removed.isEmpty() && added.isEmpty()) continue
+            viewModelScope.launch {
+                val items = if (added.isEmpty()) emptyList() else loadItems(pageId).filter { it.id in added }
+                doc.applyRemote(removed, items)
+            }
+        }
+        if (id in c.notebooks) viewModelScope.launch { reloadPages(id) }
     }
+
+    private suspend fun reloadPages(id: Long) {
+        val currentId = currentPage?.id
+        val hidden = pendingDelete?.page?.id
+        val fresh = repository.pagesOf(id).filter { it.id != hidden }
+        if (notebookId != id) return
+        repository.notebook(id)?.let { notebookTitle = it.title }
+        pages = fresh
+        val index = fresh.indexOfFirst { it.id == currentId }
+        if (index >= 0) pageIndex = index
+    }
+
+    /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
+    private suspend fun loadItems(pageId: Long): List<PageItem> = repository.itemsForPage(pageId)
 
     // ---- Exportar PDF (Etapa 15) ---------------------------------------------------------------
 
@@ -381,6 +583,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 Handwriting.download()
+                if (ask.strokes.isEmpty()) {
+                    // Descarga ofrecida al abrir (celular): no hay nada que reconocer todavía.
+                    beautify = null
+                    message = "Listo: ✨ ya reconoce tu letra, también sin internet."
+                    return@launch
+                }
                 recognize(ask.strokes, ask.area)
             } catch (e: Exception) {
                 android.util.Log.e("GabNote", "Descarga del modelo", e)

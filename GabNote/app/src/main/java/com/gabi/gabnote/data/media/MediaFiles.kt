@@ -84,9 +84,14 @@ object MediaFiles {
 
     fun tagThumb(context: Context, file: String): File = File(tagsDir(context), file)
 
-    /** Borra las copias que ya no usa ninguna hoja ni etiqueta (se llama al abrir la app). */
-    fun cleanUp(context: Context, usedImages: Set<String>, usedThumbs: Set<String>) {
-        mediaDir(context).listFiles()?.forEach { if (it.name !in usedImages) it.delete() }
-        tagsDir(context).listFiles()?.forEach { if (it.name !in usedThumbs) it.delete() }
+    /** Borra las copias que no están en [usedImages]/[usedThumbs] y son anteriores a [olderThan]. */
+    fun cleanUp(context: Context, usedImages: Set<String>, usedThumbs: Set<String>, olderThan: Long) {
+        cleanDir(mediaDir(context), usedImages, olderThan)
+        cleanDir(tagsDir(context), usedThumbs, olderThan)
+    }
+
+    /** Borra de [dir] lo que no está en [keep] y se modificó antes de [olderThan]. */
+    fun cleanDir(dir: File, keep: Set<String>, olderThan: Long) {
+        dir.listFiles()?.forEach { if (it.isFile && it.name !in keep && it.lastModified() < olderThan) it.delete() }
     }
 }

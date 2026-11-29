@@ -22,9 +22,19 @@ interface InputTarget {
  * - TOOL_TYPE_FINGER → [InputTarget.onFinger], salvo que el lápiz esté tocando o cerca de la
  *   pantalla: en ese caso se ignora, para que la palma no haga nada.
  * - ACTION_CANCEL con FLAG_CANCELED → [InputTarget.onStylusCanceled].
- * - Los dedos NUNCA dibujan.
+ * - Los dedos NUNCA dibujan, salvo en "modo dedo" ([fingerDraws], Etapa 19: celular o sin
+ *   lápiz). Ahí un dedo dibuja (va a [InputTarget.onStylus]) y dos dedos navegan: si el segundo
+ *   dedo toca en menos de [TWO_FINGER_WINDOW_MS], el trazo recién empezado se cancela y el gesto
+ *   pasa a [InputTarget.onFinger]. Un segundo dedo que llega más tarde se ignora.
  */
 class InputRouter(private val target: InputTarget) {
+
+    /** Modo dedo: un dedo dibuja, dos navegan. Apagado, todo es como siempre. */
+    var fingerDraws = false
+
+    /** El gesto en curso es un dedo dibujando (modo dedo). */
+    private var fingerDrawing = false
+    private var gestureStart = 0L
 
     /** El lápiz está sobre la pantalla sin tocarla (hover). */
     private var stylusHovering = false
@@ -40,11 +50,32 @@ class InputRouter(private val target: InputTarget) {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                stylusGesture = isStylus(toolType)
-                fingerGesture = toolType == MotionEvent.TOOL_TYPE_FINGER && !stylusHovering
+                gestureStart = event.eventTime
+                fingerDrawing = fingerDraws && toolType == MotionEvent.TOOL_TYPE_FINGER
+                stylusGesture = isStylus(toolType) || fingerDrawing
+                fingerGesture = !fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER && !stylusHovering
             }
 
-            MotionEvent.ACTION_POINTER_DOWN -> {
+            MotionEvent.ACTION_POINTER_DOWN -> if (
+                fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER &&
+                event.eventTime - gestureStart <= TWO_FINGER_WINDOW_MS
+            ) {
+                // Modo dedo: llegó el segundo dedo enseguida → no era escritura, es navegación.
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                target.onStylusCanceled(cancel)
+                cancel.recycle()
+                fingerDrawing = false
+                stylusGesture = false
+                fingerGesture = true
+                // La navegación necesita ver el gesto desde el primer dedo.
+                val first = if (event.actionIndex == 0) 1 else 0
+                val down = MotionEvent.obtain(
+                    event.downTime, event.eventTime, MotionEvent.ACTION_DOWN,
+                    event.getX(first), event.getY(first), event.metaState,
+                )
+                target.onFinger(down)
+                down.recycle()
+            } else {
                 // El lápiz toca con la palma (u otro dedo) ya apoyada: el lápiz gana y los dedos
                 // se anulan. Así se puede escribir aunque la palma haya llegado primero.
                 if (isStylus(toolType) && !stylusGesture) {
@@ -55,6 +86,7 @@ class InputRouter(private val target: InputTarget) {
                         fingerGesture = false
                     }
                     stylusGesture = true
+                    fingerDrawing = false
                 }
             }
         }
@@ -73,6 +105,7 @@ class InputRouter(private val target: InputTarget) {
         ) {
             stylusGesture = false
             fingerGesture = false
+            fingerDrawing = false
         }
         return true
     }
@@ -89,4 +122,9 @@ class InputRouter(private val target: InputTarget) {
 
     private fun isStylus(toolType: Int) =
         toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+
+    companion object {
+        /** Modo dedo: si el segundo dedo llega dentro de este tiempo, el gesto es de navegación. */
+        const val TWO_FINGER_WINDOW_MS = 250L
+    }
 }

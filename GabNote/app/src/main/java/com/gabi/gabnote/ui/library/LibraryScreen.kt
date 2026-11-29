@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -52,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.dao.NotebookSummary
 import com.gabi.gabnote.tools.PageTemplate
+import com.gabi.gabnote.ui.account.AccountButton
+import com.gabi.gabnote.ui.account.InitialUploadCard
+import com.gabi.gabnote.ui.account.SyncStatusChip
 import java.text.DateFormat
 import java.util.Date
 
@@ -62,7 +66,7 @@ private val Accent = Color(0xFF3F51B5)
 
 /** Pantalla de inicio: los cuadernos, con crear, renombrar y borrar. */
 @Composable
-fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit) {
+fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit, onAccount: () -> Unit = {}) {
     val notebooks by vm.notebooks.collectAsState()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<NotebookSummary?>(null) }
@@ -72,20 +76,57 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (Long) -> Unit) {
         if (uri != null) vm.openPdf(uri, onOpen)
     }
 
+    // Etapa 19: en el celular, una columna con filas compactas.
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
     Column(
         Modifier
             .fillMaxSize()
             .background(Background)
             .statusBarsPadding(),
     ) {
-        Text(
-            text = "Cuadernos",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            color = Ink,
-            modifier = Modifier.padding(start = 32.dp, top = 28.dp, bottom = 8.dp),
-        )
-        LazyVerticalGrid(
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Cuadernos",
+                fontSize = if (compact) 24.sp else 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                modifier = Modifier.weight(1f).padding(
+                    start = if (compact) 16.dp else 32.dp, top = if (compact) 16.dp else 28.dp, bottom = 8.dp,
+                ),
+            )
+            // Etapa 16: cuenta para sincronizar.
+            // Etapa 18: estado de la sincronización.
+            Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
+            Box(Modifier.padding(top = 20.dp, end = 24.dp)) { AccountButton(onClick = onAccount) }
+        }
+        InitialUploadCard()
+        if (compact) {
+            androidx.compose.foundation.lazy.LazyColumn(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompactAction("+  Nuevo cuaderno", Modifier.weight(1f)) { creating = true }
+                        CompactAction(if (vm.openingPdf) "Abriendo PDF…" else "📄  Abrir PDF", Modifier.weight(1f)) {
+                            if (!vm.openingPdf) {
+                                runCatching { pickPdf.launch(arrayOf("application/pdf")) }
+                                    .onFailure { vm.pdfError = "No hay un selector de archivos disponible." }
+                            }
+                        }
+                    }
+                }
+                lazyItems(notebooks.orEmpty(), key = { it.id }) { notebook ->
+                    NotebookRow(
+                        notebook = notebook,
+                        onOpen = { onOpen(notebook.id) },
+                        onRename = { renaming = notebook },
+                        onDelete = { deleting = notebook },
+                    )
+                }
+            }
+        } else LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 180.dp),
             contentPadding = PaddingValues(24.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -415,4 +456,80 @@ private fun RenameDialog(current: String, onDismiss: () -> Unit, onRename: (Stri
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+}
+
+// ---- Celular (Etapa 19) -----------------------------------------------------------------------
+
+@Composable
+private fun CompactAction(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.5.dp, Color(0xFFC5CAD6), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Ink, fontSize = 15.sp, maxLines = 1)
+    }
+}
+
+/** Un cuaderno en una fila: portada chica, título, hojas y fecha. Mantener presionado: menú. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NotebookRow(
+    notebook: NotebookSummary,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(44.dp)
+                .height(58.dp)
+                .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp))
+                .background(Color(notebook.coverColor)),
+        ) {
+            Box(Modifier.width(6.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.15f)))
+            if (notebook.isPdf) Text("📄", fontSize = 16.sp, modifier = Modifier.align(Alignment.Center))
+        }
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(notebook.title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val pages = if (notebook.pageCount == 1) "1 hoja" else "${notebook.pageCount} hojas"
+            val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(notebook.updatedAt))
+            Text("$pages · $date", color = Muted, fontSize = 13.sp, maxLines = 1)
+        }
+        Box {
+            Text(
+                "⋮",
+                fontSize = 22.sp,
+                color = Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { menuOpen = true }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menuOpen = false; onRename() })
+                DropdownMenuItem(
+                    text = { Text("Borrar", color = Color(0xFFC62828)) },
+                    onClick = { menuOpen = false; onDelete() },
+                )
+            }
+        }
+    }
 }

@@ -1,0 +1,134 @@
+package com.gabi.gabnote.data.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import com.gabi.gabnote.data.entity.ElementEntity
+import com.gabi.gabnote.data.entity.ImageDataEntity
+import com.gabi.gabnote.data.entity.NotebookEntity
+import com.gabi.gabnote.data.entity.PageEntity
+import com.gabi.gabnote.data.entity.StrokeDataEntity
+import com.gabi.gabnote.data.entity.SyncInboxEntity
+import com.gabi.gabnote.data.entity.SyncStateEntity
+import com.gabi.gabnote.data.entity.TagEntity
+import com.gabi.gabnote.data.entity.TapeDataEntity
+import com.gabi.gabnote.data.entity.TextDataEntity
+import com.gabi.gabnote.data.entity.TombstoneEntity
+
+/** Lo que llega de la nube (Etapa 18). Nada de esto escribe en el outbox: no se vuelve a subir. */
+@Dao
+interface SyncApplyDao {
+    // ---- Inbox y cursor ------------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertInbox(rows: List<SyncInboxEntity>)
+
+    @Query("SELECT * FROM sync_inbox ORDER BY id")
+    suspend fun inbox(): List<SyncInboxEntity>
+
+    @Query("DELETE FROM sync_inbox WHERE id IN (:ids)")
+    suspend fun deleteInbox(ids: List<Long>)
+
+    @Query("SELECT COUNT(*) FROM sync_inbox")
+    suspend fun inboxCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putState(state: SyncStateEntity)
+
+    @Query("SELECT value FROM sync_state WHERE `key` = :key")
+    suspend fun state(key: String): String?
+
+    // ---- Buscar por uid --------------------------------------------------------------------
+
+    @Query("SELECT * FROM notebook WHERE uid = :uid")
+    suspend fun notebook(uid: String): NotebookEntity?
+
+    @Query("SELECT * FROM page WHERE uid = :uid")
+    suspend fun page(uid: String): PageEntity?
+
+    @Query("SELECT * FROM element WHERE uid = :uid")
+    suspend fun element(uid: String): ElementEntity?
+
+    @Query("SELECT * FROM tag WHERE uid = :uid")
+    suspend fun tag(uid: String): TagEntity?
+
+    @Query("SELECT COUNT(*) FROM tombstone WHERE uid IN (:uids)")
+    suspend fun tombstonedCount(uids: List<String>): Int
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE kind = :kind AND uid = :uid AND op = 'UPSERT'")
+    suspend fun pendingUpsert(kind: String, uid: String): Int
+
+    // ---- Escribir lo que llegó ---------------------------------------------------------------
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTombstone(row: TombstoneEntity)
+
+    @Insert
+    suspend fun insertNotebook(row: NotebookEntity): Long
+
+    @Query(
+        "UPDATE notebook SET title = :title, coverColor = :coverColor, sortOrder = :sortOrder, " +
+            "pdfFile = :pdfFile, updatedAt = MAX(updatedAt, :updatedAt) WHERE id = :id"
+    )
+    suspend fun updateNotebook(id: Long, title: String, coverColor: Int, sortOrder: Int, pdfFile: String?, updatedAt: Long)
+
+    @Insert
+    suspend fun insertPage(row: PageEntity): Long
+
+    @Query(
+        "UPDATE page SET position = :position, widthPt = :widthPt, heightPt = :heightPt, templateId = :templateId, " +
+            "pdfPage = :pdfPage, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updatePage(id: Long, position: Double, widthPt: Float, heightPt: Float, templateId: String?, pdfPage: Int?, updatedAt: Long)
+
+    @Insert
+    suspend fun insertElement(row: ElementEntity)
+
+    @Insert
+    suspend fun insertStroke(row: StrokeDataEntity)
+
+    @Insert
+    suspend fun insertImage(row: ImageDataEntity)
+
+    @Insert
+    suspend fun insertTape(row: TapeDataEntity)
+
+    @Insert
+    suspend fun insertText(row: TextDataEntity)
+
+    @Insert
+    suspend fun insertTag(row: TagEntity)
+
+    // ---- Borrar lo que se borró en otro dispositivo -----------------------------------------
+
+    @Query("DELETE FROM sync_outbox WHERE uid = :uid")
+    suspend fun dropOutbox(uid: String)
+
+    @Query("DELETE FROM stroke_data WHERE elementId = :id")
+    suspend fun deleteStroke(id: Long)
+
+    @Query("DELETE FROM image_data WHERE elementId = :id")
+    suspend fun deleteImage(id: Long)
+
+    @Query("DELETE FROM tape_data WHERE elementId = :id")
+    suspend fun deleteTape(id: Long)
+
+    @Query("DELETE FROM text_data WHERE elementId = :id")
+    suspend fun deleteText(id: Long)
+
+    @Query("DELETE FROM element WHERE id = :id")
+    suspend fun deleteElement(id: Long)
+
+    @Query("DELETE FROM tag WHERE id = :id")
+    suspend fun deleteTag(id: Long)
+
+    @Query("SELECT id FROM element WHERE pageId = :pageId")
+    suspend fun elementIdsOfPage(pageId: Long): List<Long>
+
+    @Query("DELETE FROM tag WHERE pageId = :pageId")
+    suspend fun deleteTagsOfPage(pageId: Long)
+
+    @Query("DELETE FROM page WHERE id = :id")
+    suspend fun deletePage(id: Long)
+}

@@ -133,6 +133,8 @@ fun Toolbar(
             EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = onExportPdf)
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
+            // Etapa 19: alternar modo dedo (en la tablet con lápiz viene apagado).
+            EmojiButton(ToolIcon.FINGER_MODE, active = vm.fingerMode, onClick = vm::toggleFingerMode)
 
             // ---- Opciones de la herramienta activa ----
             val hasOptions = tool !is Tool.Tag || vm.magnifierZoom > 0f
@@ -146,6 +148,97 @@ fun Toolbar(
                 if (tool !is Tool.Tag) Separator()
             }
             ToolOptions(vm, tool)
+        }
+    }
+}
+
+/** Qué hoja inferior está abierta en la barra compacta. */
+private enum class CompactSheet { PENS, OPTIONS, MORE }
+
+/**
+ * Barra compacta del celular (Etapa 19): solo lo de todos los días (pluma, borrador, color,
+ * opciones, deshacer, rehacer, modo dedo); el resto se abre en hojas inferiores.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun CompactToolbar(
+    vm: EditorViewModel,
+    onPhotoFromGallery: () -> Unit,
+    onPhotoFromCamera: () -> Unit,
+    onOpenStickers: () -> Unit,
+    onBeautify: () -> Unit,
+    onExportPdf: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tool = vm.tool
+    @Suppress("UNUSED_VARIABLE") val revision = vm.revision
+    val doc = vm.document
+    var sheet by remember { mutableStateOf<CompactSheet?>(null) }
+    val hasOptions = tool !is Tool.Tag || vm.magnifierZoom > 0f
+
+    Surface(
+        modifier = modifier.padding(horizontal = 8.dp),
+        shape = RoundedCornerShape(26.dp),
+        color = Color.White,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val penIcon = if (tool is Tool.Pen) ToolIcon.of(tool.type) else ToolIcon.PENS
+            EmojiButton(penIcon, active = tool is Tool.Pen, onClick = { sheet = CompactSheet.PENS })
+            EmojiButton(ToolIcon.ERASER, active = tool is Tool.Eraser, onClick = { vm.selectEraser() })
+            ColorButton(vm)
+            if (hasOptions) EmojiButton(ToolIcon.TOOL_OPTIONS, onClick = { sheet = CompactSheet.OPTIONS })
+            EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
+            EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
+            EmojiButton(ToolIcon.FINGER_MODE, active = vm.fingerMode, onClick = vm::toggleFingerMode)
+            EmojiButton(ToolIcon.MORE, onClick = { sheet = CompactSheet.MORE })
+        }
+    }
+
+    val open = sheet ?: return
+    val close = { sheet = null }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = close, containerColor = Color.White) {
+        androidx.compose.foundation.layout.FlowRow(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            when (open) {
+                CompactSheet.PENS -> for (pen in PenType.entries) {
+                    EmojiButton(ToolIcon.of(pen), active = tool is Tool.Pen && tool.type == pen, onClick = {
+                        vm.selectPen(pen)
+                        close()
+                    })
+                }
+                CompactSheet.OPTIONS -> {
+                    if (vm.magnifierZoom > 0f) {
+                        for (z in listOf(2f, 3f, 4f)) {
+                            TextButton("${z.toInt()}×", "Aumento de la lupa ${z.toInt()}×", active = vm.magnifierZoom == z) {
+                                vm.chooseMagnifierZoom(z)
+                            }
+                        }
+                    }
+                    ToolOptions(vm, tool)
+                }
+                CompactSheet.MORE -> {
+                    EmojiButton(ToolIcon.LASSO, active = tool is Tool.Lasso, onClick = { vm.selectLasso(); close() })
+                    EmojiButton(ToolIcon.BEAUTIFY, onClick = { close(); onBeautify() })
+                    EmojiButton(ToolIcon.SHAPES, active = tool is Tool.Shape, onClick = { vm.selectShapes(); close() })
+                    PhotoMenu(onGallery = { close(); onPhotoFromGallery() }, onCamera = { close(); onPhotoFromCamera() })
+                    EmojiButton(ToolIcon.STICKERS, onClick = { close(); onOpenStickers() })
+                    EmojiButton(ToolIcon.TAPE, active = tool is Tool.Tape, onClick = { vm.selectTape(); close() })
+                    EmojiButton(ToolIcon.TAGS, active = tool is Tool.Tag, onClick = { vm.selectTag(); close() })
+                    EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = { vm.toggleRuler(); close() })
+                    EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = { vm.toggleMagnifier(); close() })
+                    EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
+                    EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = { close(); onExportPdf() })
+                }
+            }
         }
     }
 }

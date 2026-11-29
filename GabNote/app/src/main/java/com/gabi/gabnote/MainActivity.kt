@@ -11,6 +11,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.gabi.gabnote.ui.account.AccountScreen
 import com.gabi.gabnote.ui.editor.EditorScreen
 import com.gabi.gabnote.ui.editor.EditorViewModel
 import com.gabi.gabnote.ui.library.LibraryScreen
@@ -26,11 +27,20 @@ class MainActivity : ComponentActivity() {
             GabNoteTheme {
                 // Navegación simple: la lista de cuadernos o un cuaderno abierto.
                 var openNotebook by rememberSaveable { mutableLongStateOrNull() }
+                // Etapa 16: la cuenta aparece sola una vez; después, desde el botón de la biblioteca.
+                var showAccount by rememberSaveable { androidx.compose.runtime.mutableStateOf((application as GabNoteApp).sync.shouldPromptSignIn) }
                 val editorVm: EditorViewModel = viewModel()
                 val libraryVm: LibraryViewModel = viewModel()
                 val id = openNotebook
-                if (id == null) {
-                    LibraryScreen(vm = libraryVm, onOpen = { openNotebook = it })
+                if (showAccount) {
+                    val closeAccount = {
+                        (application as GabNoteApp).sync.markSignInPrompted()
+                        showAccount = false
+                    }
+                    androidx.activity.compose.BackHandler(onBack = closeAccount)
+                    AccountScreen(onDone = closeAccount)
+                } else if (id == null) {
+                    LibraryScreen(vm = libraryVm, onOpen = { openNotebook = it }, onAccount = { showAccount = true })
                 } else {
                     EditorScreen(
                         notebookId = id,

@@ -62,14 +62,33 @@ private val Tile = Color(0xFFF1F3F7)
 /** Miniaturas ya cargadas (stickers y etiquetas). */
 private val thumbCache = LruCache<String, Bitmap>(80)
 
-/** Panel lateral derecho con título y botón para cerrar. */
+/**
+ * Panel lateral derecho con título y botón para cerrar. En el celular ([inSheet], Etapa 19) va
+ * dentro de una hoja inferior: ocupa el ancho y no lleva marco propio.
+ */
 @Composable
-private fun SidePanelFrame(title: String, onClose: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun SidePanelFrame(
+    title: String,
+    onClose: () -> Unit,
+    modifier: Modifier,
+    inSheet: Boolean = false,
+    width: androidx.compose.ui.unit.Dp = 300.dp,
+    atStart: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (inSheet) {
+        Column(modifier.fillMaxWidth().fillMaxHeight(0.7f).padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+        return
+    }
     Surface(
         modifier = modifier
             .fillMaxHeight()
-            .width(300.dp)
-            .padding(top = 76.dp, bottom = 76.dp, end = 12.dp),
+            .width(width)
+            .padding(top = 76.dp, bottom = 76.dp, start = if (atStart) 12.dp else 0.dp, end = if (atStart) 0.dp else 12.dp),
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
         shadowElevation = 8.dp,
@@ -100,8 +119,9 @@ fun StickersPanel(
     onPick: (StickerFile) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    inSheet: Boolean = false,
 ) {
-    SidePanelFrame("Stickers", onClose, modifier) {
+    SidePanelFrame("Stickers", onClose, modifier, inSheet) {
         if (vm.stickerFolder == null) {
             Text(
                 "Elige tu carpeta de stickers. Solo se pide una vez: después se abre sola.",
@@ -157,8 +177,9 @@ fun TagsPanel(
     onGo: (TagEntity) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    inSheet: Boolean = false,
 ) {
-    SidePanelFrame("Etiquetas", onClose, modifier) {
+    SidePanelFrame("Etiquetas", onClose, modifier, inSheet) {
         if (vm.tags.isEmpty()) {
             Text(
                 "Todavía no hay etiquetas. Elige \"Etiqueta\" en la barra y arrastra un rectángulo sobre la zona.",
@@ -209,14 +230,29 @@ fun TagsPanel(
 private fun TagThumb(file: String) {
     val context = LocalContext.current
     val bitmap by produceState(initialValue = thumbCache.get("tag:$file"), file) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                BitmapFactory.decodeFile(MediaFiles.tagThumb(context, file).path)
-            }?.also { thumbCache.put("tag:$file", it) }
+        if (value != null) return@produceState
+        val path = MediaFiles.tagThumb(context, file)
+        if (!withContext(Dispatchers.IO) { path.exists() }) {
+            // Falta en este dispositivo (Etapa 17): se pide y se espera a que llegue.
+            val arrived = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val listener: (com.gabi.gabnote.sync.FileKind, String) -> Unit = { kind, name ->
+                if (kind == com.gabi.gabnote.sync.FileKind.TAGS && name == file) arrived.complete(Unit)
+            }
+            com.gabi.gabnote.sync.FileFetcher.addListener(listener)
+            com.gabi.gabnote.sync.FileFetcher.need(context, com.gabi.gabnote.sync.FileKind.TAGS, file)
+            arrived.await()
+            listener.hashCode() // mantiene viva la referencia mientras se espera
         }
+        value = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeFile(path.path)
+        }?.also { thumbCache.put("tag:$file", it) }
     }
-    bitmap?.let {
-        Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    val current = bitmap
+    if (current == null) {
+        // Marcador gris mientras carga o baja.
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFFEDEFF3)))
+    } else {
+        Image(current.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }
 

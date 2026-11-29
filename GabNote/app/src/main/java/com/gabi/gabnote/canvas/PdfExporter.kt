@@ -94,6 +94,73 @@ class PdfExporter(private val context: Context) {
         }
     }
 
+    /**
+     * Etapa 31: la hoja como imagen PNG, al doble de su resolución (3840 px de ancho en una hoja
+     * normal). Igual que en pantalla: capa por capa (sin las ocultas), cada una con fotos,
+     * resaltador, tinta, textos y cintas. En un cuaderno PDF sale la página del PDF, o la hoja
+     * entera si hay anotaciones en el margen. Una hoja continua muy larga se achica para no pasar
+     * de [MAX_PNG_PIXELS].
+     */
+    fun exportPng(page: Page, pdf: File?, includeTapes: Boolean, out: OutputStream, scale: Float = PNG_SCALE) {
+        val fd = pdf?.takeIf { it.exists() && page.pdfPage != null }?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
+        val source = fd?.let { PdfRenderer(it) }
+        try {
+            val pdfIndex = page.pdfPage?.takeIf { source != null && it in 0 until source.pageCount }
+            val items = if (includeTapes) page.items else page.items.filter { it !is TapeItem }
+            val region = RectF(0f, 0f, PageSize.WIDTH, maxOf(page.heightPt, PageSize.HEIGHT))
+            val pdfRect = RectF()
+            var pdfW = 0f
+            if (pdfIndex != null) {
+                val p = source!!.openPage(pdfIndex)
+                pdfW = p.width.toFloat()
+                val pdfH = p.height.toFloat()
+                p.close()
+                PdfBackground.fitInSheet(pdfW, pdfH, pdfRect)
+                region.set(0f, 0f, PageSize.WIDTH, PageSize.HEIGHT)
+                if (items.all { inside(it, pdfRect) }) region.set(pdfRect)
+            }
+            var s = scale
+            val pixels = region.width() * s * region.height() * s
+            if (pixels > MAX_PNG_PIXELS) s *= kotlin.math.sqrt(MAX_PNG_PIXELS / pixels)
+            val bw = (region.width() * s).roundToInt().coerceAtLeast(1)
+            val bh = (region.height() * s).roundToInt().coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            try {
+                bmp.eraseColor(Color.WHITE)
+                val m = Matrix().apply {
+                    setTranslate(-region.left, -region.top)
+                    postScale(bw / region.width(), bh / region.height())
+                }
+                if (pdfIndex != null) {
+                    val t = Matrix().apply {
+                        setScale(pdfRect.width() / pdfW, pdfRect.width() / pdfW)
+                        postTranslate(pdfRect.left, pdfRect.top)
+                        postConcat(m)
+                    }
+                    source!!.openPage(pdfIndex).use { it.render(bmp, null, t, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+                }
+                val canvas = Canvas(bmp)
+                templates.draw(canvas, page.template, m, bw, bh, page.heightPt)
+                if (page.templateFile != null && pdfIndex == null) {
+                    com.gabi.gabnote.data.media.TemplateFiles.load(context, page.templateFile, maxSide = maxOf(bw, bh))?.let {
+                        templates.drawImage(canvas, it, m, page.heightPt)
+                        it.recycle()
+                    }
+                }
+                val layers = page.layers.ifEmpty { listOf(LayerInfo.DEFAULT_PRINCIPAL) }
+                for (group in LayerInfo.visibleGroups(items, layers) { page.itemLayers[it.id] }) {
+                    raster.drawItems(canvas, group, m, overPdf = pdfIndex != null)
+                }
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } finally {
+                bmp.recycle()
+            }
+        } finally {
+            source?.close()
+            fd?.close()
+        }
+    }
+
     private fun exportPage(document: PdfDocument, index: Int, page: Page, source: PdfRenderer?, includeTapes: Boolean) {
         if (page.pdfPage == null && page.heightPt > PageSize.HEIGHT + 1f) {
             // Etapa 27: la hoja continua, en tramos del alto normal (cada uno, una página del PDF).
@@ -234,6 +301,12 @@ class PdfExporter(private val context: Context) {
     companion object {
         /** Resolución de cada hoja exportada: nítida al imprimir y al hacer zoom. */
         const val DPI = 200f
+
+        /** Etapa 31: el PNG sale al doble de la resolución de la hoja. */
+        const val PNG_SCALE = 2f
+
+        /** Tope del PNG: 32 millones de píxeles (unos 128 MB mientras se arma). */
+        const val MAX_PNG_PIXELS = 32_000_000f
 
         /** Ancho de una hoja en blanco exportada: A4 (595 pt), con la proporción de la hoja. */
         const val A4_WIDTH_PT = 595f

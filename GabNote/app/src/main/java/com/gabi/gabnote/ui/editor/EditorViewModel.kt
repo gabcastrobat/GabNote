@@ -15,6 +15,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
+import java.io.File
 import com.gabi.gabnote.canvas.ImageItem
 import com.gabi.gabnote.canvas.InkItem
 import com.gabi.gabnote.canvas.PageItem
@@ -879,20 +880,32 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Lee de la base todos los elementos de la hoja [pageId] y los reconstruye. */
     private suspend fun loadItems(pageId: Long): List<PageItem> = repository.itemsForPage(pageId)
 
-    // ---- Exportar PDF (Etapa 15) ---------------------------------------------------------------
+    // ---- Exportar (Etapas 15 y 31) ------------------------------------------------------------
 
-    /** Pregunta de las cintas abierta (paso 1 de exportar). */
+    enum class ExportFormat { PDF, PNG }
+
+    companion object {
+        /** Etapa 31: carpeta de la caché para compartir (la abre el FileProvider). */
+        const val EXPORT_DIR = "exports"
+    }
+
+    /**
+     * Lo elegido en el diálogo de exportar. [from]–[to]: hojas (desde 1) que van al PDF; el PNG
+     * es siempre la hoja actual. [hidden]: incluir las capas ocultas (Etapa 29b).
+     */
+    data class ExportOptions(val format: ExportFormat, val from: Int, val to: Int, val tapes: Boolean, val hidden: Boolean)
+
+    /** Diálogo de exportar abierto. */
     var askExport by mutableStateOf(false)
 
-    /** Lo elegido en la pregunta, para cuando vuelva el selector de archivos. */
-    var exportWithTapes = true
+    /** Lo elegido, para cuando vuelva el selector de archivos. */
+    var exportOptions = ExportOptions(ExportFormat.PDF, 1, 1, tapes = true, hidden = false)
 
-    /** Etapa 29b: capas ocultas en el cuaderno (0 = no se pregunta) y si se incluyen en el PDF. */
+    /** Etapa 29b: capas ocultas en el cuaderno (0 = no se pregunta). */
     var hiddenLayerCount by mutableStateOf(0)
         private set
-    var exportHiddenLayers = false
 
-    /** 📄 Exportar: antes de preguntar, cuenta las capas ocultas. */
+    /** 📤 Exportar: antes de preguntar, cuenta las capas ocultas. */
     fun startExport() {
         val nb = notebookId ?: return
         viewModelScope.launch {
@@ -905,28 +918,57 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var exportProgress by mutableStateOf<Pair<Int, Int>?>(null)
         private set
 
-    /** Nombre que se propone al guardar. */
-    val exportFileName: String get() = "${notebookTitle.ifBlank { "Cuaderno" }} (anotado).pdf"
+    /** Etapa 31: archivo listo para la hoja de compartir de Android (la pantalla la abre y lo vuelve a null). */
+    var shareFile by mutableStateOf<File?>(null)
+
+    /** Nombre que se propone al guardar (o con el que se comparte). */
+    val exportFileName: String
+        get() {
+            val title = notebookTitle.ifBlank { "Cuaderno" }
+            val o = exportOptions
+            return when {
+                o.format == ExportFormat.PNG -> "$title - hoja ${pageIndex + 1}.png"
+                o.from == 1 && o.to >= pages.size -> "$title (anotado).pdf"
+                o.from == o.to -> "$title (hoja ${o.from}).pdf"
+                else -> "$title (hojas ${o.from}-${o.to}).pdf"
+            }
+        }
+
+    val exportMime: String get() = if (exportOptions.format == ExportFormat.PNG) "image/png" else "application/pdf"
+
+    /** Guarda lo elegido en [uri] (el lugar que eligió el selector de archivos). */
+    fun exportTo(uri: Uri) = runExport(uri)
+
+    /** Arma lo elegido en la caché y abre la hoja de compartir. */
+    fun exportAndShare() = runExport(null)
 
     /**
-     * Genera el PDF nuevo en [uri]: cada hoja con su página original de fondo (si tiene) y todas
-     * las anotaciones encima. El PDF original no se toca.
+     * PDF nuevo con las hojas elegidas (cada una con su página original de fondo, si tiene, y
+     * todas las anotaciones encima) o PNG de la hoja actual. El PDF original no se toca.
      */
-    fun exportPdf(uri: Uri) {
+    private fun runExport(uri: Uri?) {
         if (exportProgress != null) return
+        val o = exportOptions
         val all = pages
         if (all.isEmpty()) return
+        val chosen = if (o.format == ExportFormat.PNG) {
+            listOfNotNull(currentPage)
+        } else {
+            val from = o.from.coerceIn(1, all.size)
+            all.subList(from - 1, o.to.coerceIn(from, all.size))
+        }
+        if (chosen.isEmpty()) return
         val app = getApplication<Application>()
-        val withTapes = exportWithTapes
-        val withHidden = exportHiddenLayers && hiddenLayerCount > 0
+        val withHidden = o.hidden && hiddenLayerCount > 0
         val pdfName = pdfFileName
+        val name = exportFileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         // Fuentes listas en este hilo (su caché no es para varios hilos).
         TextFonts.fonts.indices.forEach { TextFonts.typeface(app, it) }
-        exportProgress = 0 to all.size
+        exportProgress = 0 to chosen.size
         viewModelScope.launch {
             try {
                 val templateFiles = templates.value.associate { it.id to it.file }
-                val exportPages = all.map { page ->
+                val exportPages = chosen.map { page ->
                     // Lo que está abierto se toma de memoria (ya guardado o por guardarse).
                     val items = loaded[page.id]?.items?.toList() ?: loadItems(page.id)
                     PdfExporter.Page(
@@ -940,23 +982,39 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         itemLayers = loaded[page.id]?.layerOf?.toMap() ?: repository.elementLayers(page.id),
                     )
                 }
-                withContext(Dispatchers.IO) {
-                    val out = app.contentResolver.openOutputStream(uri, "wt")
+                val shared = withContext(Dispatchers.IO) {
+                    // Para compartir: un solo archivo en caché/exports (el anterior se borra).
+                    val file = if (uri == null) {
+                        File(File(app.cacheDir, EXPORT_DIR).apply { deleteRecursively(); mkdirs() }, name)
+                    } else {
+                        null
+                    }
+                    val out = file?.outputStream()
+                        ?: app.contentResolver.openOutputStream(uri!!, "wt")
                         ?: error("No se pudo escribir en ese lugar")
                     out.use {
-                        PdfExporter(app).export(
-                            pages = exportPages,
-                            pdf = pdfName?.let { PdfFiles.file(app, it) },
-                            includeTapes = withTapes,
-                            out = it,
-                        ) { done -> launch(Dispatchers.Main) { exportProgress = done to all.size } }
+                        val exporter = PdfExporter(app)
+                        val pdf = pdfName?.let { n -> PdfFiles.file(app, n) }
+                        if (o.format == ExportFormat.PNG) {
+                            exporter.exportPng(exportPages.single(), pdf, o.tapes, it)
+                        } else {
+                            exporter.export(exportPages, pdf, o.tapes, it) { done ->
+                                launch(Dispatchers.Main) { exportProgress = done to chosen.size }
+                            }
+                        }
                     }
+                    file
                 }
-                message = "📄 PDF exportado (${all.size} hojas)"
+                if (shared != null) {
+                    shareFile = shared
+                } else {
+                    message = if (o.format == ExportFormat.PNG) "🖼️ Imagen exportada"
+                    else "📄 PDF exportado (${chosen.size} ${if (chosen.size == 1) "hoja" else "hojas"})"
+                }
             } catch (e: Throwable) {
-                android.util.Log.e("GabNote", "No se pudo exportar el PDF", e)
-                runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
-                message = "No se pudo exportar el PDF"
+                android.util.Log.e("GabNote", "No se pudo exportar", e)
+                if (uri != null) runCatching { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) }
+                message = "No se pudo exportar"
             } finally {
                 exportProgress = null
             }

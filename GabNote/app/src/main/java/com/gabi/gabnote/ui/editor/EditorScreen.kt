@@ -97,16 +97,31 @@ fun EditorScreen(
         val uri = cameraUri
         if (ok && uri != null) insert(uri, sticker = false)
     }
-    // 📄 Exportar: el selector de archivos de Android elige dónde guardar el PDF nuevo.
+    // 📤 Exportar: el selector de archivos de Android elige dónde guardar el PDF o el PNG nuevo.
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        if (uri != null) vm.exportPdf(uri)
+        if (uri != null) vm.exportTo(uri)
     }
-    fun chooseExportPlace(withTapes: Boolean, withHidden: Boolean) {
-        vm.askExport = false
-        vm.exportWithTapes = withTapes
-        vm.exportHiddenLayers = withHidden
-        runCatching { savePdf.launch(vm.exportFileName) }
+    val savePng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri != null) vm.exportTo(uri)
+    }
+    fun saveExport() {
+        val launcher = if (vm.exportOptions.format == EditorViewModel.ExportFormat.PNG) savePng else savePdf
+        runCatching { launcher.launch(vm.exportFileName) }
             .onFailure { vm.message = "No hay un selector de archivos disponible" }
+    }
+    // Etapa 31: "Compartir" arma el archivo en la caché; aquí se abre la hoja de compartir de Android.
+    LaunchedEffect(vm.shareFile) {
+        val file = vm.shareFile ?: return@LaunchedEffect
+        vm.shareFile = null
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType(vm.exportMime)
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+            context.startActivity(android.content.Intent.createChooser(send, "Compartir ${file.name}"))
+        }.onFailure { vm.message = "No hay apps para compartir" }
     }
     // Etapa 30a: grabar pide el micrófono (y los avisos, para ver la grabación en curso) la primera vez.
     val recording by com.gabi.gabnote.audio.Recorder.active.collectAsState()
@@ -453,40 +468,7 @@ fun EditorScreen(
         }
     }
 
-    if (vm.askExport) {
-        // Etapa 29b: con capas ocultas en el cuaderno, también pregunta si van al PDF.
-        var withTapes by remember { mutableStateOf(true) }
-        var withHidden by remember { mutableStateOf(false) }
-        val hidden = vm.hiddenLayerCount
-        AlertDialog(
-            onDismissRequest = { vm.askExport = false },
-            title = { Text("📄 Exportar PDF") },
-            text = {
-                Column {
-                    Text("Se crea un PDF nuevo con las páginas y todo lo que anotaste; el original no cambia.")
-                    Spacer(Modifier.height(12.dp))
-                    ExportOption(
-                        checked = withTapes,
-                        onChange = { withTapes = it },
-                        title = "Incluir las cintas 🩹",
-                        detail = "En el PDF tapan lo que cubren.",
-                    )
-                    if (hidden > 0) {
-                        ExportOption(
-                            checked = withHidden,
-                            onChange = { withHidden = it },
-                            title = "Incluir las capas ocultas 🗂️",
-                            detail = if (hidden == 1) "Hay 1 capa oculta en el cuaderno." else "Hay $hidden capas ocultas en el cuaderno.",
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { chooseExportPlace(withTapes, withHidden && hidden > 0) }) { Text("Exportar") }
-            },
-            dismissButton = { TextButton(onClick = { vm.askExport = false }) { Text("Cancelar") } },
-        )
-    }
+    if (vm.askExport) ExportDialog(vm, onSave = ::saveExport, onShare = vm::exportAndShare)
     // Etapa 29b: "Mover a capa" del lazo.
     vm.movingToLayer?.let { items ->
         val current = vm.layersOfMoving()
@@ -528,7 +510,7 @@ fun EditorScreen(
     vm.exportProgress?.let { (done, total) ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("📄 Exportando PDF") },
+            title = { Text("📤 Exportando…") },
             text = {
                 Column {
                     Text("Hoja ${minOf(done + 1, total)} de $total")
@@ -566,21 +548,6 @@ private fun cameraFileUri(context: Context): Uri {
 }
 
 /** "Hoja X de N · Formato". Al tocarlo se elige el formato de esta hoja. */
-/** Una casilla con título y detalle (pregunta de exportar). */
-@Composable
-private fun ExportOption(checked: Boolean, onChange: (Boolean) -> Unit, title: String, detail: String) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = onChange)
-        Column {
-            Text(title, fontSize = 15.sp)
-            Text(detail, fontSize = 12.sp, color = Color(0xFF6B7180))
-        }
-    }
-}
-
 @Composable
 private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, compact: Boolean = false) {
     val total = vm.pages.size

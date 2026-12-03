@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.gabi.gabnote.tools.PageTemplate
@@ -19,6 +20,11 @@ import com.gabi.gabnote.tools.Textures
  * página del PDF (cuadernos PDF) → formato → fotos y stickers → resaltador → tinta → cintas → recuadro y ventana de la lupa.
  * Así se puede escribir sobre una foto, el resaltador queda bajo la tinta y la cinta tapa todo.
  * Solo se redibuja cuando cambia algo.
+ *
+ * Caché (etapa 36): la hoja se graba en un [RenderNode] y se vuelve a grabar solo cuando cambia
+ * algo de ella ([invalidate]) o la matriz. Mover el círculo del borrador o la lupa
+ * ([invalidateDecorations]) reusa lo grabado, y un trazo de tinta nuevo que queda encima de todo
+ * ([appendInk]) se dibuja aparte sin volver a grabar la hoja entera.
  */
 class CommittedStrokesView(context: Context, private val viewport: Viewport) : View(context) {
 
@@ -281,7 +287,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         eraserX = x
         eraserY = y
         eraserRadius = radius
-        invalidate()
+        invalidateDecorations()
     }
 
     /**
@@ -303,8 +309,104 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     private val pageScreenRect = RectF()
     private val paperPaint = Paint().apply { color = Color.WHITE }
 
+    // ---- Caché de la hoja (etapa 36) ----------------------------------------------------------
+
+    private val contentNode = RenderNode("gabnote-page")
+    private var contentDirty = true
+    private val recordedMatrix = Matrix()
+
+    /** Trazos nuevos que van encima de lo grabado, hasta la próxima grabación. */
+    private val appended = ArrayList<InkItem>()
+
+    /** Algo de la hoja cambió: la próxima vez se vuelve a grabar entera. */
+    override fun invalidate() {
+        contentDirty = true
+        super.invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        // Fuera de pantalla no hace falta guardar la hoja grabada.
+        contentNode.discardDisplayList()
+        contentDirty = true
+        appended.clear()
+        super.onDetachedFromWindow()
+    }
+
+    /** Solo cambió lo que va encima (círculo del borrador, lupa): la hoja grabada sirve igual. */
+    fun invalidateDecorations() {
+        super.invalidate()
+    }
+
+    /**
+     * Un trazo de tinta recién terminado. Si queda encima de todo lo que toca (no lo tapan cintas,
+     * textos ni capas de más arriba), se dibuja sobre lo grabado sin volver a grabar la hoja.
+     * Devuelve false si hace falta grabar todo (y ya lo pidió).
+     */
+    fun appendInk(item: InkItem): Boolean {
+        val doc = document
+        if (doc == null || !canAppend(doc, item)) {
+            invalidate()
+            return false
+        }
+        appended += item
+        super.invalidate()
+        return true
+    }
+
+    private fun canAppend(doc: PageDocument, item: InkItem): Boolean {
+        if (contentDirty || frozen != null || audio != null || movingIds.isNotEmpty()) return false
+        if (item.pen.isHighlighter || appended.size >= MAX_APPENDED) return false
+        val b = item.bounds ?: return false
+        val visible = layers.filter { it.visible }
+        val known = layers.mapTo(HashSet()) { it.key }
+        fun rank(i: PageItem): Int {
+            val key = doc.layerKey(i).takeIf { it in known }
+            return visible.indexOfFirst { it.key == key }
+        }
+        val mine = if (visible.isEmpty()) 0 else rank(item)
+        if (mine < 0) return false
+        val area = RectF(b.xMin - 2f, b.yMin - 2f, b.xMax + 2f, b.yMax + 2f)
+        for (other in doc.items) {
+            if (other.id == item.id) continue
+            val r = if (visible.isEmpty()) 0 else rank(other)
+            val above = r > mine || (r == mine && (other is TextItem || other is TapeItem || other.z > item.z))
+            if (!above) continue
+            val ob = other.boundsRect() ?: return false
+            if (RectF.intersects(ob, area)) return false
+        }
+        return true
+    }
+
     override fun onDraw(canvas: Canvas) {
         val base = frozen ?: viewport.pageToScreen
+        if (frozen == null && canvas.isHardwareAccelerated && width > 0 && height > 0) {
+            if (contentDirty || !contentNode.hasDisplayList() || recordedMatrix != base ||
+                contentNode.width != width || contentNode.height != height
+            ) {
+                contentNode.setPosition(0, 0, width, height)
+                val recording = contentNode.beginRecording(width, height)
+                try {
+                    drawContent(recording, base)
+                } finally {
+                    contentNode.endRecording()
+                }
+                recordedMatrix.set(base)
+                contentDirty = false
+                appended.clear()
+            }
+            canvas.drawRenderNode(contentNode)
+            for (item in appended) drawStroke(canvas, item, base)
+        } else {
+            // Durante un gesto (capa congelada) o al dibujar en un Bitmap (miniatura de etiqueta).
+            drawContent(canvas, base)
+        }
+        val doc = document
+        magnifier?.takeIf { it.active }?.let { drawMagnifier(canvas, it, doc) }
+        if (eraserRadius > 0f) canvas.drawCircle(eraserX, eraserY, eraserRadius, eraserPaint)
+    }
+
+    /** El papel, el fondo, los elementos y los enlaces, con la matriz [base]. */
+    private fun drawContent(canvas: Canvas, base: Matrix) {
         // El papel: blanco dentro de la hoja; fuera queda el fondo gris del lienzo.
         pageScreenRect.set(0f, 0f, PageSize.WIDTH, pageHeight)
         base.mapRect(pageScreenRect)
@@ -319,8 +421,6 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             drawPage(canvas, doc, base, preview = true)
         }
         drawLinks(canvas, base)
-        magnifier?.takeIf { it.active }?.let { drawMagnifier(canvas, it, doc) }
-        if (eraserRadius > 0f) canvas.drawCircle(eraserX, eraserY, eraserRadius, eraserPaint)
     }
 
     /** Dibuja todas las capas de la hoja con la matriz [base] (pantalla o ventana de la lupa). */
@@ -467,5 +567,8 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         const val LIT_MS = 1_500L
         const val FADED_ALPHA = 64
         const val HALO_PAD = 10f
+
+        /** Trazos encima de lo grabado antes de volver a grabar la hoja. */
+        const val MAX_APPENDED = 64
     }
 }

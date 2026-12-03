@@ -515,6 +515,98 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var loadJob: Job? = null
     private var busy = false
 
+    /** Etapa 36: la carga del cuaderno que se está abriendo (se cancela si se abre otro). */
+    private var openJob: Job? = null
+
+    /**
+     * Etapa 36: hojas creadas al deslizar más allá de la última. Si siguen en blanco al salir del
+     * cuaderno, se quitan (un roce de la palma no deja hojas vacías).
+     */
+    private val autoPages = HashSet<Long>()
+
+    // ---- Dónde me quedé (etapa 37) ------------------------------------------------------------
+
+    private val positions = ReadingPositions(app)
+
+    /** Lo último que se vio en el lienzo y de qué hoja era. No es estado de Compose: no recompone. */
+    private var lastView: com.gabi.gabnote.canvas.NoteCanvasView.SavedView? = null
+    private var lastViewPage: Long? = null
+
+    /** Vista a poner cuando el lienzo muestre la hoja [first] (al volver a un cuaderno). */
+    private var pendingRestore: Pair<Long, com.gabi.gabnote.canvas.NoteCanvasView.SavedView>? = null
+
+    /** El lienzo avisa qué se ve (zoom y desplazamiento). */
+    fun onViewChanged(view: com.gabi.gabnote.canvas.NoteCanvasView.SavedView) {
+        lastView = view
+        lastViewPage = currentPage?.id
+    }
+
+    /** La vista guardada de [pageId], si hay una pendiente para esa hoja (se entrega una vez). */
+    fun takeRestore(pageId: Long?): com.gabi.gabnote.canvas.NoteCanvasView.SavedView? {
+        val pending = pendingRestore ?: return null
+        if (pageId == null || pending.first != pageId) return null
+        pendingRestore = null
+        return pending.second
+    }
+
+    /** Guarda la hoja y lo que se veía de ella, para volver ahí la próxima vez. */
+    fun saveReadingPosition() {
+        val nb = notebookId ?: return
+        if (pages.isEmpty()) return
+        var index = pageIndex.coerceIn(0, pages.lastIndex)
+        var page = pages[index]
+        var view = lastView.takeIf { lastViewPage == page.id }
+        // Todavía no se puso la vista guardada: se conserva la de antes.
+        pendingRestore?.let { (pageId, saved) -> if (pageId == page.id) view = saved }
+        // Hoja en blanco recién creada al deslizar: se quita al salir, así que me quedo en la anterior.
+        if (page.id in autoPages && loaded[page.id]?.items?.isEmpty() == true && index > 0) {
+            index -= 1
+            page = pages[index]
+            view = null
+        }
+        positions.saveNotebook(
+            nb,
+            ReadingPositions.Position(page.id, index, view?.zoom, view?.left ?: 0f, view?.top ?: 0f),
+        )
+    }
+
+    /** Hoja donde retomar este cuaderno (y la vista a poner en ella), según lo guardado. */
+    private fun resumeIndex(id: Long): Int {
+        val saved = positions.notebook(id) ?: return 0
+        val byId = pages.indexOfFirst { it.id == saved.pageId }
+        if (byId >= 0) {
+            val zoom = saved.zoom
+            if (zoom != null) {
+                pendingRestore = saved.pageId to com.gabi.gabnote.canvas.NoteCanvasView.SavedView(zoom, saved.left, saved.top)
+            }
+            return byId
+        }
+        // La hoja ya no está (se borró): la que quedó en su lugar, arriba.
+        return saved.index.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    }
+
+    /** Al salir de un cuaderno: quita las hojas en blanco que se crearon al deslizar. */
+    private fun cleanUpBlankPages() {
+        val nb = notebookId ?: return
+        val ids = autoPages.toList()
+        autoPages.clear()
+        for (pageId in ids) {
+            repository.deletePageIfEmpty(nb, pageId) { deleted ->
+                if (deleted) thumbnails.invalidate(listOf(pageId))
+            }
+        }
+    }
+
+    /** Todo lo que hay que hacer al dejar el cuaderno abierto (salir, abrir otro o cerrar la app). */
+    private fun leaveNotebook() {
+        saveReadingPosition()
+        commitPendingDelete()
+        cleanUpBlankPages()
+        pendingRestore = null
+        lastView = null
+        lastViewPage = null
+    }
+
     /** Fondo PDF del cuaderno abierto (Etapa 14); null en los cuadernos normales. */
     var pdf by mutableStateOf<PdfBackground?>(null)
         private set
@@ -577,7 +669,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             takeOpenTarget()?.let { (page, zone) -> goToZone(page, zone) }
             return
         }
-        commitPendingDelete()
+        leaveNotebook()
+        openJob?.cancel()
+        loadJob?.cancel()
         notebookId = id
         deletedRemotely = false
         pages = emptyList()
@@ -587,9 +681,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pdf?.close()
         pdf = null
         thumbnails.releasePdf()
-        viewModelScope.launch {
+        openJob = viewModelScope.launch {
             repository.prepareIds()
             val notebook = repository.notebook(id)
+            // Etapa 36: si mientras tanto se abrió otro cuaderno, esta carga ya no sirve.
+            if (notebookId != id) return@launch
             notebookTitle = notebook?.title.orEmpty()
             continuous = notebook?.continuous == true
             pdfFileName = notebook?.pdfFile
@@ -604,9 +700,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     com.gabi.gabnote.sync.FileFetcher.need(getApplication(), com.gabi.gabnote.sync.FileKind.PDF, name)
                 }
             }
-            pages = repository.pagesOf(id)
+            val fresh = repository.pagesOf(id)
+            if (notebookId != id) return@launch
+            pages = fresh
+            // Una etiqueta, un enlace o un resultado de búsqueda mandan; si no, donde me quedé (etapa 37).
             val target = takeOpenTarget()
-            if (target != null && pages.any { it.id == target.first }) goToZone(target.first, target.second) else showPage(0)
+            if (target != null && pages.any { it.id == target.first }) goToZone(target.first, target.second)
+            else showPage(resumeIndex(id))
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }
@@ -618,7 +718,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun close() {
         player.release()
         side.close()
-        commitPendingDelete()
+        leaveNotebook()
+        openJob?.cancel()
+        loadJob?.cancel()
         notebookId = null
         document = null
         loaded.clear()
@@ -632,7 +734,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         player.release()
         side.close()
         clipboard.removeListener(clipListener)
-        commitPendingDelete()
+        leaveNotebook()
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.removeObserver(stopObserver)
         pdf?.close()
         super.onCleared()
@@ -653,6 +755,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val page = repository.addPage(id, currentTemplateId)
+                if (notebookId != id) return@launch
+                autoPages += page.id
                 pages = pages + page
                 showPage(pages.lastIndex)
             } finally {
@@ -785,7 +889,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Al pasar la app a segundo plano, lo pendiente se borra (si la cierran, no vuelve sola). */
     private val stopObserver = object : androidx.lifecycle.DefaultLifecycleObserver {
-        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) = commitPendingDelete()
+        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+            commitPendingDelete()
+            // Etapa 37: si cierran la app desde aquí, al volver abre donde me quedé.
+            saveReadingPosition()
+        }
     }
 
     init {

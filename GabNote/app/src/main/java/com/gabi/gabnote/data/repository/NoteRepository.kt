@@ -460,6 +460,23 @@ class NoteRepository(private val db: GabNoteDatabase) {
         after(deleted)
     }
 
+    /**
+     * Etapa 36: borra la hoja si quedó en blanco (sin elementos, enlaces ni etiquetas) y no es la
+     * única. Va en la cola, después de lo pendiente de guardar, así que no borra lo recién escrito.
+     */
+    fun deletePageIfEmpty(notebookId: Long, pageId: Long, after: suspend (Boolean) -> Unit = {}) = enqueue {
+        val deleted = try {
+            val empty = db.elementDao().countOnPage(pageId) == 0 &&
+                db.linkDao().countOnPage(pageId) == 0 &&
+                db.tagDao().countOnPage(pageId) == 0
+            empty && deletePageNow(notebookId, pageId)
+        } catch (e: Exception) {
+            android.util.Log.e("GabNote", "Quitar hoja en blanco", e)
+            false
+        }
+        after(deleted)
+    }
+
     private suspend fun deletePageNow(notebookId: Long, pageId: Long): Boolean =
         db.withTransaction {
             val pages = db.pageDao().pagesOf(notebookId)

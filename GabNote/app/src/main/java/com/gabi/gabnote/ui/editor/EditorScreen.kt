@@ -248,6 +248,8 @@ fun EditorScreen(
                     }
                     // Etapa 23: Copiar del lazo → portapapeles de GabNote.
                     onCopy = vm::copyToClipboard
+                    // Etapa 37: lo que se ve, para volver ahí al reabrir el cuaderno.
+                    onViewChanged = vm::onViewChanged
                     canvasRef = this
                 }
             },
@@ -272,6 +274,8 @@ fun EditorScreen(
                 if (canvas.document !== vm.document) {
                     canvas.document = vm.document
                     vm.onDocumentChanged()
+                    // Etapa 37: al volver al cuaderno, la hoja se abre con el zoom y el lugar de antes.
+                    if (vm.document != null) vm.takeRestore(vm.currentPage?.id)?.let(canvas::restoreView)
                 }
             },
         )

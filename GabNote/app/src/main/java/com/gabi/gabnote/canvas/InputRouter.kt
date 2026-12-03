@@ -20,7 +20,8 @@ interface InputTarget {
  * Reglas:
  * - TOOL_TYPE_STYLUS y TOOL_TYPE_ERASER (goma del lápiz) → [InputTarget.onStylus].
  * - TOOL_TYPE_FINGER → [InputTarget.onFinger], salvo que el lápiz esté tocando o cerca de la
- *   pantalla: en ese caso se ignora, para que la palma no haga nada.
+ *   pantalla, o se haya ido hace menos de [PALM_GUARD_MS] (etapa 36): en ese caso se ignora, para
+ *   que la palma que se apoya al acomodar la mano no pase de hoja ni desplace.
  * - ACTION_CANCEL con FLAG_CANCELED → [InputTarget.onStylusCanceled].
  * - Los dedos NUNCA dibujan, salvo en "modo dedo" ([fingerDraws], Etapa 19: celular o sin
  *   lápiz). Ahí un dedo dibuja (va a [InputTarget.onStylus]) y dos dedos navegan: si el segundo
@@ -45,15 +46,22 @@ class InputRouter(private val target: InputTarget) {
     /** El gesto en curso es de dedos. */
     private var fingerGesture = false
 
+    /** Último momento (reloj de los eventos) en que el lápiz tocó o estuvo cerca. */
+    private var lastStylusTime = Long.MIN_VALUE / 2
+
+    private fun palmGuard(eventTime: Long) = eventTime - lastStylusTime < PALM_GUARD_MS
+
     fun onTouchEvent(event: MotionEvent): Boolean {
         val toolType = event.getToolType(event.actionIndex)
+        if (isStylus(toolType)) lastStylusTime = event.eventTime
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 gestureStart = event.eventTime
                 fingerDrawing = fingerDraws && toolType == MotionEvent.TOOL_TYPE_FINGER
                 stylusGesture = isStylus(toolType) || fingerDrawing
-                fingerGesture = !fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER && !stylusHovering
+                fingerGesture = !fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER && !stylusHovering &&
+                    (fingerDraws || !palmGuard(event.eventTime))
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> if (
@@ -113,6 +121,7 @@ class InputRouter(private val target: InputTarget) {
     /** Eventos de hover: solo los usa el lápiz para avisar que está cerca. */
     fun onHoverEvent(event: MotionEvent): Boolean {
         if (!isStylus(event.getToolType(0))) return false
+        lastStylusTime = event.eventTime
         stylusHovering = when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> true
             else -> false
@@ -126,5 +135,11 @@ class InputRouter(private val target: InputTarget) {
     companion object {
         /** Modo dedo: si el segundo dedo llega dentro de este tiempo, el gesto es de navegación. */
         const val TWO_FINGER_WINDOW_MS = 250L
+
+        /**
+         * Etapa 36: después de que el lápiz se levanta o se aleja, un toque de "dedo" que empieza en
+         * este tiempo se toma como la palma y no hace nada.
+         */
+        const val PALM_GUARD_MS = 400L
     }
 }

@@ -724,7 +724,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             // Una etiqueta, un enlace o un resultado de búsqueda mandan; si no, donde me quedé (etapa 37).
             val target = takeOpenTarget()
             if (target != null && pages.any { it.id == target.first }) goToZone(target.first, target.second)
-            else showPage(resumeIndex(id))
+            else {
+                val index = resumeIndex(id)
+                showPage(index)
+                // Etapa 37: aviso visible de que retomó (y en qué hoja).
+                if (index > 0) message = "📍 Hoja ${index + 1} de ${pages.size}: donde te quedaste"
+            }
         }
         tagsJob?.cancel()
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }

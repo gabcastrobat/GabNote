@@ -37,7 +37,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura.
 - [ ] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
 - [ ] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.
-- [ ] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
+- [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
 
 ## Detalle de cada etapa
 

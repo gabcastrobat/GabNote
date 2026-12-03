@@ -161,6 +161,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
      * Cuaderno hecho con un PDF ya copiado a la app ([file], en filesDir/pdf): una hoja por
      * página, con la página de fondo. Devuelve su id.
      */
+    /** Etapa 37: cuaderno que ya usa esa copia del PDF (el mismo archivo), o null. */
+    suspend fun notebookWithPdf(file: String): Long? = run { db.notebookDao().latestUsingPdf(file) }
+
     suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()

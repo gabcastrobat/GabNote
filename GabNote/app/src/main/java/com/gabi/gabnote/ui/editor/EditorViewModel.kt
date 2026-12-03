@@ -539,6 +539,21 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun onViewChanged(view: com.gabi.gabnote.canvas.NoteCanvasView.SavedView) {
         lastView = view
         lastViewPage = currentPage?.id
+        saveSoon()
+    }
+
+    /**
+     * Guarda un momento después del último cambio (no a cada cuadro de un gesto). Así la posición
+     * queda guardada aunque la app se cierre de golpe desde recientes.
+     */
+    private var saveJob: Job? = null
+
+    private fun saveSoon() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(SAVE_DELAY_MS)
+            saveReadingPosition()
+        }
     }
 
     /** La vista guardada de [pageId], si hay una pendiente para esa hoja (se entrega una vez). */
@@ -564,15 +579,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             page = pages[index]
             view = null
         }
-        positions.saveNotebook(
-            nb,
-            ReadingPositions.Position(page.id, index, view?.zoom, view?.left ?: 0f, view?.top ?: 0f),
-        )
+        val position = ReadingPositions.Position(page.id, index, view?.zoom, view?.left ?: 0f, view?.top ?: 0f)
+        positions.saveNotebook(nb, position)
+        android.util.Log.i("GabNote", "Dónde me quedé: cuaderno $nb → $position")
     }
 
     /** Hoja donde retomar este cuaderno (y la vista a poner en ella), según lo guardado. */
     private fun resumeIndex(id: Long): Int {
-        val saved = positions.notebook(id) ?: return 0
+        val saved = positions.notebook(id)
+        android.util.Log.i("GabNote", "Dónde me quedé: abro cuaderno $id con $saved")
+        if (saved == null) return 0
         val byId = pages.indexOfFirst { it.id == saved.pageId }
         if (byId >= 0) {
             val zoom = saved.zoom
@@ -582,6 +598,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return byId
         }
         // La hoja ya no está (se borró): la que quedó en su lugar, arriba.
+        android.util.Log.i("GabNote", "Dónde me quedé: la hoja ${saved.pageId} ya no está; voy a la ${saved.index + 1}")
         return saved.index.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     }
 
@@ -599,6 +616,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Todo lo que hay que hacer al dejar el cuaderno abierto (salir, abrir otro o cerrar la app). */
     private fun leaveNotebook() {
+        saveJob?.cancel()
         saveReadingPosition()
         commitPendingDelete()
         cleanUpBlankPages()
@@ -920,6 +938,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val page = pages.getOrNull(index) ?: return
         val notebook = notebookId ?: return
         pageIndex = index
+        // Etapa 37: la hoja nueva queda guardada enseguida (su zoom, cuando el lienzo lo avise).
+        saveSoon()
         loaded[page.id]?.let {
             document = it
             configureLayers(it)
@@ -1006,6 +1026,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     enum class ExportFormat { PDF, PNG }
 
     companion object {
+        /** Etapa 37: espera antes de guardar dónde me quedé (después del último cambio). */
+        const val SAVE_DELAY_MS = 500L
+
         /** Etapa 31: carpeta de la caché para compartir (la abre el FileProvider). */
         const val EXPORT_DIR = "exports"
     }

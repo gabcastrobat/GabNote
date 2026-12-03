@@ -205,3 +205,8 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Al abrir, mandan la etiqueta, el enlace o el resultado de búsqueda; si no hay, donde me quedé.
 - Si la hoja se borró, abre la que quedó en su lugar, arriba.
 - El material al lado recuerda la página de cada PDF o cuaderno.
+- Arreglo tras la primera prueba: la posición se guarda también al cambiar de hoja, al terminar
+  de mover o hacer zoom (medio segundo después) y en onPause de la actividad, así no se pierde
+  si la app se cierra desde recientes. Y abrir de nuevo un PDF que ya tiene cuaderno abre ese
+  cuaderno (antes creaba otro, que empezaba en la página 1).
+- Para revisar: `adb logcat -s GabNote` muestra "Dónde me quedé: …" al guardar y al abrir.

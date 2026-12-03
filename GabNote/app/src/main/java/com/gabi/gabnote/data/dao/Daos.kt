@@ -63,6 +63,10 @@ interface NotebookDao {
     @Query("SELECT COUNT(*) FROM notebook WHERE pdfFile = :file")
     suspend fun countUsingPdf(file: String): Int
 
+    /** Etapa 37: el cuaderno más reciente hecho con esa copia del PDF (para volver a él). */
+    @Query("SELECT id FROM notebook WHERE pdfFile = :file ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun latestUsingPdf(file: String): Long?
+
     @Query("SELECT uid FROM notebook WHERE id = :id")
     suspend fun uidOf(id: Long): String?
 

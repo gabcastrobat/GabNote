@@ -242,8 +242,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 when (val r = withContext(Dispatchers.IO) { PdfFiles.import(getApplication(), uri) }) {
                     is PdfFiles.Imported.Failed -> pdfError = r.message
+                    // Etapa 37: si ese PDF ya tiene cuaderno, se abre ese (donde me quedé) en vez de
+                    // crear otro igual que empezaría en la página 1.
                     is PdfFiles.Imported.Ok -> onCreated(
-                        repository.createPdfNotebook(r.title, CoverColors[count % CoverColors.size], r.file, r.pageCount, openFolder)
+                        repository.notebookWithPdf(r.file)
+                            ?: repository.createPdfNotebook(r.title, CoverColors[count % CoverColors.size], r.file, r.pageCount, openFolder)
                     )
                 }
             } catch (e: Exception) {

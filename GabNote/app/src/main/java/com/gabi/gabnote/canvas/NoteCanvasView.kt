@@ -115,7 +115,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             }
             magnifier.zoom = value
             magnifier.update()
-            committed.invalidate()
+            committed.invalidateDecorations()
         }
 
     var document: PageDocument? = null
@@ -133,10 +133,34 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             value?.onChanged = {
                 // Deshacer, rehacer o cualquier cambio ajeno a la selección la suelta.
                 if (!changingSelection) clearSelection()
-                committed.invalidate()
+                // Etapa 36: un trazo nuevo encima de todo no obliga a volver a dibujar la hoja.
+                val ink = appendingInk
+                if (ink != null) committed.appendInk(ink) else committed.invalidate()
                 onDocumentChanged?.invoke()
             }
+            // Etapa 36: lo escrito mientras esta hoja cargaba entra ahora, en esta hoja.
+            if (value != null) commitWaitingInk(value)
         }
+
+    /** Trazo que se está agregando (lo usa onChanged para dibujarlo encima, sin redibujar todo). */
+    private var appendingInk: InkItem? = null
+
+    /**
+     * Etapa 36: trazos terminados mientras no había hoja (la hoja nueva todavía cargaba). Siguen
+     * a la vista en la capa del trazo en curso y se guardan en la hoja apenas llega.
+     */
+    private val waitingInk = LinkedHashMap<InProgressStrokeId, Stroke>()
+
+    private fun commitWaitingInk(doc: PageDocument) {
+        if (waitingInk.isEmpty()) return
+        val ids = waitingInk.keys.toList()
+        for ((id, stroke) in waitingInk) {
+            val pen = penOfStroke.remove(id) ?: PenType.BALLPOINT
+            doc.commit(Change(removed = emptyList(), added = listOf(InkItem(doc.newId(), doc.nextZ(), pen, stroke))))
+        }
+        waitingInk.clear()
+        inProgress.removeFinishedStrokes(ids.toSet())
+    }
 
     /** Avisa a la barra para refrescar deshacer/rehacer. */
     var onDocumentChanged: (() -> Unit)? = null
@@ -384,8 +408,19 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        // Al girar la tablet (o al abrir) se vuelve al zoom de ajuste.
-        resetToFit()
+        if (oldw <= 0 || oldh <= 0) {
+            // Primera vez: donde me quedé (etapa 37) o el zoom de ajuste.
+            val saved = pendingView
+            pendingView = null
+            if (saved != null) applySavedView(saved) else resetToFit()
+        } else {
+            // Etapa 36: al girar la tablet o mover el divisor del material al lado se conserva el
+            // zoom (relativo al de ajuste) y lo que estaba arriba a la izquierda sigue ahí.
+            val ratio = viewport.scale / (oldw / PageSize.WIDTH)
+            val corner = toScreenPage(0f, 0f)
+            val s = fitScale() * ratio
+            applyViewport(s, -corner[0] * s, -corner[1] * s)
+        }
         magnifier.layout(w, h, density)
         if (oldw == 0) {
             val center = toScreenPage(w / 2f, h * 0.4f)
@@ -547,12 +582,12 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     FingerAction.LENS_PAN -> {
                         // Arrastrar el contenido de la ventana: la zona se mueve al revés y más lento.
                         magnifier.moveSource(-(event.x - fingerLastX) / magnifier.zoom, -(event.y - fingerLastY) / magnifier.zoom)
-                        committed.invalidate()
+                        committed.invalidateDecorations()
                     }
                     FingerAction.LENS_SOURCE -> {
                         // El dedo se mueve en pantalla; la zona, en la hoja (depende del zoom).
                         magnifier.moveSource((event.x - fingerLastX) / viewport.scale, (event.y - fingerLastY) / viewport.scale)
-                        committed.invalidate()
+                        committed.invalidateDecorations()
                     }
                     FingerAction.RULER -> if (event.pointerCount >= 2) updateRulerGesture(event)
                     FingerAction.CROP -> updateCropRect(event.x, event.y)
@@ -806,8 +841,21 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     /** Píxeles por mm de esta pantalla (DisplayMetrics.xdpi). */
     private val pxPerMm = PenWidth.pxPerMm(resources.displayMetrics)
 
-    /** Grosor de la pluma en unidades de la hoja. */
-    private fun sizeOf(pen: Tool.Pen): Float = pen.pageSize(pxPerMm, fitScale())
+    /**
+     * Etapa 36: escala de referencia para el grosor, fija en este equipo: la del zoom de ajuste con
+     * la hoja a lo ancho del lado largo de la pantalla (en la Tab M11, horizontal = 1). Antes se
+     * usaba el ancho de la vista, y el mismo grosor guardaba trazos 1.6 veces más gruesos en
+     * vertical o más gruesos con el material al lado abierto.
+     */
+    private val penReferenceScale: Float = run {
+        val bounds = context.getSystemService(android.view.WindowManager::class.java)?.maximumWindowMetrics?.bounds
+        val longSide = bounds?.let { maxOf(it.width(), it.height()) }
+            ?: maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        (longSide / PageSize.WIDTH).coerceAtLeast(0.1f)
+    }
+
+    /** Grosor de la pluma en unidades de la hoja (igual en horizontal, vertical o pantalla dividida). */
+    private fun sizeOf(pen: Tool.Pen): Float = pen.pageSize(pxPerMm, penReferenceScale)
 
     private fun brushFor(pen: Tool.Pen) = Pens.brush(pen.type, sizeOf(pen), Colors.forPen(pen.type, inkColor))
 
@@ -964,12 +1012,22 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     /** androidx.ink entrega los trazos terminados: pasan a la hoja y se guardan. */
     private fun onInkFinished(strokes: Map<InProgressStrokeId, Stroke>) {
         val doc = document
-        if (doc != null) {
+        if (doc == null) {
+            // Etapa 36: la hoja todavía carga. El trazo queda a la vista y entra al llegar la hoja.
+            waitingInk.putAll(strokes)
+            return
+        }
+        run {
             for ((id, stroke) in strokes) {
                 val pen = penOfStroke.remove(id) ?: PenType.BALLPOINT
                 val item = InkItem(doc.newId(), doc.nextZ(), pen, stroke)
                 if (isLateDot(item)) continue
-                doc.commit(Change(removed = emptyList(), added = listOf(item)))
+                appendingInk = item
+                try {
+                    doc.commit(Change(removed = emptyList(), added = listOf(item)))
+                } finally {
+                    appendingInk = null
+                }
                 // Un punto (un toque): si resulta ser el primero de un doble toque, se quita.
                 val b = item.bounds
                 lastDotId = if (b != null && maxOf(b.xMax - b.xMin, b.yMax - b.yMin) * viewport.scale < 24f * density) item.id else -1
@@ -1624,6 +1682,40 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     // ---- Zoom de la hoja ---------------------------------------------------------------------
 
+    // ---- Dónde me quedé (etapa 37) ----------------------------------------------------------
+
+    /**
+     * Lo que se ve, independiente del tamaño de la pantalla: el zoom relativo al de ajuste y el
+     * punto de la hoja en la esquina de arriba a la izquierda.
+     */
+    data class SavedView(val zoom: Float, val left: Float, val top: Float)
+
+    /** Avisa (sin recomponer nada) cada vez que cambia lo que se ve. */
+    var onViewChanged: ((SavedView) -> Unit)? = null
+
+    /** Vista a poner cuando el lienzo tenga tamaño (si se pidió antes de medirlo). */
+    private var pendingView: SavedView? = null
+
+    /** Lleva la vista a [view]; si el lienzo todavía no tiene tamaño, lo hace al medirlo. */
+    fun restoreView(view: SavedView) {
+        if (width <= 0 || height <= 0) {
+            pendingView = view
+            return
+        }
+        applySavedView(view)
+        committed.invalidate()
+    }
+
+    private fun applySavedView(view: SavedView) {
+        val s = fitScale() * view.zoom
+        applyViewport(s, -view.left * s, -view.top * s)
+    }
+
+    private fun currentView(): SavedView {
+        val corner = toScreenPage(0f, 0f)
+        return SavedView(zoomRatio(), corner[0].coerceAtLeast(0f), corner[1].coerceAtLeast(0f))
+    }
+
     /** Escala del zoom de ajuste: la hoja entera a lo ancho de la pantalla. */
     private fun growIfNeeded(change: Change) {
         if (!continuous) return
@@ -1657,6 +1749,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         viewport.set(s, x, y)
         overlay.invalidate()
         if (::textEditor.isInitialized) textEditor.reposition()
+        if (width > 0 && fit > 0f) onViewChanged?.invoke(currentView())
     }
 
     // Gesto en curso (desplazar o pellizcar): la capa de la hoja se mueve como imagen.

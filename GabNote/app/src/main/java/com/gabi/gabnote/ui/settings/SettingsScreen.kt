@@ -328,6 +328,9 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Restaurar desde un backup…", color = Danger) }
             }
+
+            // Para saber qué versión está instalada en la tablet.
+            Text("GabNote ${com.gabi.gabnote.BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
         }
 
         vm.busy?.let { BusyDialog(it) }

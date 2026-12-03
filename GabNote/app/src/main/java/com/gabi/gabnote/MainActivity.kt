@@ -81,6 +81,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Etapa 37: al salir de la app (inicio, recientes, apagar la pantalla) se guarda dónde me
+     * quedé enseguida, sin esperar el aviso del proceso, que llega tarde y no llega si la cierran.
+     */
+    override fun onPause() {
+        super.onPause()
+        androidx.lifecycle.ViewModelProvider(this)[EditorViewModel::class.java].saveReadingPosition()
+    }
+
     /** Pantalla completa: las barras del sistema aparecen al deslizar desde el borde y se vuelven a ocultar. */
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {

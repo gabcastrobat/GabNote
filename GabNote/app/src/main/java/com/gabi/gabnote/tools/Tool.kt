@@ -46,8 +46,10 @@ sealed interface Tool {
      */
     data class Pen(val type: PenType, val mm: Float, val tip: Int = 0) : Tool {
         /**
-         * Grosor en unidades de la hoja. Los mm se miden en pantalla con la hoja en zoom de
-         * ajuste ([fitScale]); con más zoom el trazo crece igual que la hoja.
+         * Grosor en unidades de la hoja. Los mm se miden en pantalla con la hoja a [fitScale]
+         * (etapa 36: una escala fija del equipo, no la de la vista, para que el mismo grosor dé el
+         * mismo trazo en horizontal, en vertical y con la pantalla dividida); con más zoom el trazo
+         * crece igual que la hoja.
          */
         fun pageSize(pxPerMm: Float, fitScale: Float): Float =
             if (type.isHighlighter) type.tips[tip.coerceIn(0, type.tips.lastIndex)]

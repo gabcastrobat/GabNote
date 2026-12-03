@@ -85,8 +85,8 @@ import kotlin.math.min
 
 /**
  * Material al lado (Etapa 32): un PDF del dispositivo u otro cuaderno, solo para leer, en un
- * panel a la derecha del editor. No se guarda ni se sincroniza: dura mientras el editor está
- * abierto. Todo el dibujo de páginas va por un solo hilo (PdfRenderer no admite varios).
+ * panel a la derecha del editor. No se sincroniza y dura mientras el editor está abierto; solo
+ * se recuerda en qué página quedó cada material (etapa 37). Todo el dibujo de páginas va por un solo hilo (PdfRenderer no admite varios).
  */
 class SideMaterial(
     private val app: Application,
@@ -103,6 +103,14 @@ class SideMaterial(
     }
 
     private val prefs = app.getSharedPreferences("gabnote", android.content.Context.MODE_PRIVATE)
+
+    /** Etapa 37: la página donde quedó cada PDF o cuaderno abierto al lado. */
+    private val positions = ReadingPositions(app)
+
+    private fun Source.key(): String = when (this) {
+        is Source.Pdf -> "pdf:$uri"
+        is Source.Notebook -> "nb:$id"
+    }
 
     var source by mutableStateOf<Source?>(null)
         private set
@@ -166,7 +174,8 @@ class SideMaterial(
         openJob = scope.launch {
             try {
                 pageCount = withContext(worker) { load() }
-                page = 0
+                // Etapa 37: vuelve a la página donde quedó este material.
+                page = positions.sidePage(src.key()).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -186,6 +195,7 @@ class SideMaterial(
         val i = index.coerceIn(0, pageCount - 1)
         if (i == page && bitmap != null) return
         page = i
+        source?.let { positions.saveSidePage(it.key(), i) }
         render()
     }
 

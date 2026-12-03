@@ -63,6 +63,10 @@ interface NotebookDao {
     @Query("SELECT COUNT(*) FROM notebook WHERE pdfFile = :file")
     suspend fun countUsingPdf(file: String): Int
 
+    /** Etapa 37: el cuaderno más reciente hecho con esa copia del PDF (para volver a él). */
+    @Query("SELECT id FROM notebook WHERE pdfFile = :file ORDER BY updatedAt DESC, id DESC LIMIT 1")
+    suspend fun latestUsingPdf(file: String): Long?
+
     @Query("SELECT uid FROM notebook WHERE id = :id")
     suspend fun uidOf(id: Long): String?
 
@@ -207,6 +211,9 @@ interface RecordingDao {
 /** Enlaces (Etapa 28). */
 @Dao
 interface LinkDao {
+    @Query("SELECT COUNT(*) FROM link WHERE pageId = :pageId")
+    suspend fun countOnPage(pageId: Long): Int
+
     @Query("SELECT * FROM link WHERE pageId = :pageId ORDER BY createdAt")
     fun observeForPage(pageId: Long): Flow<List<com.gabi.gabnote.data.entity.LinkEntity>>
 
@@ -387,6 +394,10 @@ class TextRow(
 
 @Dao
 interface ElementDao {
+    /** Etapa 36: cuántos elementos tiene la hoja (para quitar hojas que quedaron en blanco). */
+    @Query("SELECT COUNT(*) FROM element WHERE pageId = :pageId")
+    suspend fun countOnPage(pageId: Long): Int
+
     /** Etapa 30b: el momento de la grabación de cada trazo de la hoja que lo tiene. */
     @Query("SELECT id, audioUid, audioMs FROM element WHERE pageId = :pageId AND audioUid IS NOT NULL AND audioMs IS NOT NULL")
     suspend fun audioOfPage(pageId: Long): List<ElementAudioRow>
@@ -500,6 +511,9 @@ interface ElementDao {
 
 @Dao
 interface TagDao {
+    @Query("SELECT COUNT(*) FROM tag WHERE pageId = :pageId")
+    suspend fun countOnPage(pageId: Long): Int
+
     @Query("SELECT * FROM tag WHERE notebookId = :notebookId ORDER BY createdAt")
     fun observeForNotebook(notebookId: Long): Flow<List<TagEntity>>
 

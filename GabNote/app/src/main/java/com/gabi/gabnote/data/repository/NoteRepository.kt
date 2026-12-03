@@ -161,6 +161,9 @@ class NoteRepository(private val db: GabNoteDatabase) {
      * Cuaderno hecho con un PDF ya copiado a la app ([file], en filesDir/pdf): una hoja por
      * página, con la página de fondo. Devuelve su id.
      */
+    /** Etapa 37: cuaderno que ya usa esa copia del PDF (el mismo archivo), o null. */
+    suspend fun notebookWithPdf(file: String): Long? = run { db.notebookDao().latestUsingPdf(file) }
+
     suspend fun createPdfNotebook(title: String, coverColor: Int, file: String, pageCount: Int, folderId: Long? = null): Long = run {
         db.withTransaction {
             val now = System.currentTimeMillis()
@@ -455,6 +458,23 @@ class NoteRepository(private val db: GabNoteDatabase) {
             deletePageNow(notebookId, pageId)
         } catch (e: Exception) {
             android.util.Log.e("GabNote", "No se pudo borrar la hoja", e)
+            false
+        }
+        after(deleted)
+    }
+
+    /**
+     * Etapa 36: borra la hoja si quedó en blanco (sin elementos, enlaces ni etiquetas) y no es la
+     * única. Va en la cola, después de lo pendiente de guardar, así que no borra lo recién escrito.
+     */
+    fun deletePageIfEmpty(notebookId: Long, pageId: Long, after: suspend (Boolean) -> Unit = {}) = enqueue {
+        val deleted = try {
+            val empty = db.elementDao().countOnPage(pageId) == 0 &&
+                db.linkDao().countOnPage(pageId) == 0 &&
+                db.tagDao().countOnPage(pageId) == 0
+            empty && deletePageNow(notebookId, pageId)
+        } catch (e: Exception) {
+            android.util.Log.e("GabNote", "Quitar hoja en blanco", e)
             false
         }
         after(deleted)

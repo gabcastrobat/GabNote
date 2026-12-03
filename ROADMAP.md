@@ -36,6 +36,8 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
 - [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura.
 - [ ] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
+- [ ] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.
+- [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
 
 ## Detalle de cada etapa
 
@@ -178,3 +180,33 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Botón que oculta barras y paneles y deja solo la hoja, el láser y pasar hoja.
 - Si detecta que estoy proyectando la pantalla (DisplayManager), ofrece activarlo.
 - Salgo con un toque en una esquina o con el botón atrás.
+
+### 36 — Arreglos de la revisión (pedido de Gabi tras la etapa 32)
+- Grosor: los mm se pasan a la hoja con una escala fija del equipo (el lado largo de la
+  pantalla), no con el ancho de la vista. Antes el mismo grosor guardaba trazos 1.6 veces más
+  gruesos en vertical o con el material al lado abierto.
+- Girar la tablet o mover el divisor del material al lado conserva el zoom y lo que se veía.
+- Lo que se escribe mientras carga una hoja ya no se pierde: entra en esa hoja al llegar.
+- Palma: un "dedo" que toca hasta 400 ms después de que el lápiz se levantó o se alejó no hace
+  nada (PALM_GUARD_MS).
+- Las hojas creadas al deslizar más allá de la última se quitan al salir si siguen en blanco
+  (sin elementos, enlaces ni etiquetas).
+- Abrir dos cuadernos seguidos ya no mezcla sus hojas.
+- Dibujo: la hoja se graba en un RenderNode; el círculo del borrador y la lupa ya no la vuelven a
+  dibujar entera, y un trazo nuevo que queda encima de todo se agrega sin redibujarla.
+- Queda igual (es diseño, no bug): mover elementos los borra y los vuelve a crear en la
+  sincronización, porque los elementos son inmutables desde la etapa 15. Cambiarlo es una
+  etapa aparte (toca el backend).
+
+### 37 — Dónde me quedé
+- Al salir del cuaderno, al abrir otro o al pasar la app a segundo plano se guarda la hoja, el
+  zoom (relativo al de ajuste) y el punto de arriba a la izquierda. Solo en este dispositivo
+  (SharedPreferences "reading_positions"): no se sincroniza ni cambia la última edición.
+- Al abrir, mandan la etiqueta, el enlace o el resultado de búsqueda; si no hay, donde me quedé.
+- Si la hoja se borró, abre la que quedó en su lugar, arriba.
+- El material al lado recuerda la página de cada PDF o cuaderno.
+- Arreglo tras la primera prueba: la posición se guarda también al cambiar de hoja, al terminar
+  de mover o hacer zoom (medio segundo después) y en onPause de la actividad, así no se pierde
+  si la app se cierra desde recientes. Y abrir de nuevo un PDF que ya tiene cuaderno abre ese
+  cuaderno (antes creaba otro, que empezaba en la página 1).
+- Para revisar: `adb logcat -s GabNote` muestra "Dónde me quedé: …" al guardar y al abrir.

@@ -99,4 +99,33 @@ class InputRouterTest {
             assertEquals(listOf("stylus:down"), r.calls)
         }
     }
+
+    @Test
+    fun la_palma_justo_despues_del_lapiz_no_navega() {
+        val r = Recorder()
+        val router = InputRouter(r)
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 0, 1, tool = MotionEvent.TOOL_TYPE_STYLUS),
+            event(MotionEvent.ACTION_UP, 100, 1, tool = MotionEvent.TOOL_TYPE_STYLUS),
+            // La palma se apoya enseguida y se arrastra: no debe pasar de hoja.
+            event(MotionEvent.ACTION_DOWN, 200, 1),
+            event(MotionEvent.ACTION_MOVE, 216, 1),
+            event(MotionEvent.ACTION_UP, 232, 1),
+        )
+        assertEquals(listOf("stylus:down", "stylus:up"), r.calls)
+    }
+
+    @Test
+    fun el_dedo_navega_cuando_el_lapiz_ya_se_fue() {
+        val r = Recorder()
+        val router = InputRouter(r)
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 0, 1, tool = MotionEvent.TOOL_TYPE_STYLUS),
+            event(MotionEvent.ACTION_UP, 100, 1, tool = MotionEvent.TOOL_TYPE_STYLUS),
+            event(MotionEvent.ACTION_DOWN, 100 + InputRouter.PALM_GUARD_MS + 1, 1),
+        )
+        assertEquals(listOf("stylus:down", "stylus:up", "finger:down"), r.calls)
+    }
 }

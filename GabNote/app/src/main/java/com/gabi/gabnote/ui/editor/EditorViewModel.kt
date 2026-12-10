@@ -548,10 +548,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      */
     private var saveJob: Job? = null
 
+    /** Hora (uptime) del último pedido de guardar; el trabajo pendiente la vuelve a mirar. */
+    private var saveRequestedAt = 0L
+
     private fun saveSoon() {
-        saveJob?.cancel()
+        // Antes se cancelaba y se lanzaba una corrutina nueva por cada evento del dedo (cientos por
+        // gesto). Ahora hay una sola en espera: si llegó otro pedido, espera lo que falta.
+        saveRequestedAt = android.os.SystemClock.uptimeMillis()
+        if (saveJob?.isActive == true) return
         saveJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(SAVE_DELAY_MS)
+            while (true) {
+                val wait = saveRequestedAt + SAVE_DELAY_MS - android.os.SystemClock.uptimeMillis()
+                if (wait <= 0) break
+                kotlinx.coroutines.delay(wait)
+            }
             saveReadingPosition()
         }
     }
@@ -1508,6 +1518,45 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("ink_color", opaque)
             .putString("recent_colors", recentColors.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
             .apply()
+    }
+
+    /**
+     * Los 5 colores de acceso rápido junto a las plumas (un toque para cambiar). Mantener
+     * presionado uno lo reemplaza por el color actual. Se recuerdan al cerrar la app.
+     */
+    var quickColors by mutableStateOf(
+        prefs.getString("quick_colors", null)?.split(',')?.mapNotNull { it.toLongOrNull()?.toInt() }
+            ?.takeIf { it.size == Colors.QUICK_COUNT }
+            ?: Colors.quickDefaults
+    )
+        private set
+
+    /**
+     * Toque en un color rápido: lo elige y, si la herramienta activa no escribe (borrador, lazo,
+     * láser…), vuelve a la última pluma para que el siguiente trazo ya salga de ese color.
+     */
+    fun pickQuickColor(color: Int) {
+        selectColor(color)
+        if (tool !is Tool.Pen && tool !is Tool.Shape && tool !is Tool.Text) selectPen(lastWritingPen)
+    }
+
+    fun saveQuickColor(slot: Int, color: Int) {
+        if (slot !in quickColors.indices) return
+        val opaque = color or 0xFF000000.toInt()
+        quickColors = quickColors.toMutableList().also { it[slot] = opaque }
+        prefs.edit()
+            .putString("quick_colors", quickColors.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            .apply()
+        message = "Color guardado en el acceso rápido ${slot + 1}"
+    }
+
+    /** Hoja oscura: solo cambia cómo se ve en pantalla (lo guardado y lo exportado, igual). */
+    var darkPaper by mutableStateOf(prefs.getBoolean("dark_paper", false))
+        private set
+
+    fun toggleDarkPaper() {
+        darkPaper = !darkPaper
+        prefs.edit().putBoolean("dark_paper", darkPaper).apply()
     }
 
     fun selectHighlighter() = selectPen(PenType.HIGHLIGHTER)

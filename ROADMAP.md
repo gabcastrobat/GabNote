@@ -34,10 +34,11 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
 - [ ] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.
 - [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
-- [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura.
+- [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura. *(La hoja oscura se adelantó en la 38; falta el tema oscuro de la interfaz.)*
 - [ ] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
 - [x] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.
 - [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
+- [ ] **38 Auditoría** — Congelamientos y gestos (zoom y desplazamiento), portadas propias, hoja oscura y 5 colores rápidos junto a las plumas.
 
 ## Detalle de cada etapa
 
@@ -210,3 +211,34 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
   si la app se cierra desde recientes. Y abrir de nuevo un PDF que ya tiene cuaderno abre ese
   cuaderno (antes creaba otro, que empezaba en la página 1).
 - Para revisar: `adb logcat -s GabNote` muestra "Dónde me quedé: …" al guardar y al abrir.
+
+### 38 — Auditoría (pedido de Gabi tras la etapa 37)
+- Congelamientos:
+  - Hover pegado: si Android no mandaba HOVER_EXIT (el lápiz se iba por encima de la barra o salía
+    de alcance de golpe), el lienzo creía que el lápiz seguía cerca y los dedos no hacían nada
+    (ni desplazar, ni zoom, ni pasar de hoja) hasta volver a acercar el lápiz. Ahora el hover vence
+    al segundo sin eventos (InputRouter.HOVER_STALE_MS).
+  - Índice de letra a mano: con la tablet cargando (por ejemplo, por USB) leía hojas con ML Kit
+    mientras se escribía. Ahora, con la app a la vista, espera 20 s sin tocar el lienzo
+    (HandwritingIndex.IDLE_BEFORE_INDEX_MS) y, si se interrumpe, WorkManager reintenta después.
+  - Mover una selección ya no vuelve a grabar la hoja entera en cada movimiento: se graba una vez
+    sin lo seleccionado y la selección se dibuja encima.
+  - Fotos y stickers: un solo hilo de carga para toda la app (antes uno por lienzo, que no se
+    cerraba) y una imagen dañada ya no se reintenta en cada cuadro.
+  - "Dónde me quedé" ya no lanza una corrutina por cada evento del dedo.
+- Gestos:
+  - En el zoom de ajuste, un dedo en vertical desplaza la hoja (antes solo pasaba de hoja y en
+    horizontal no se podía bajar). En horizontal sigue pasando de hoja.
+  - Al soltar un dedo del pellizco, el otro sigue desplazando (antes quedaba muerto). Un tercer
+    dedo ya no corta el pellizco.
+  - Inercia al soltar un desplazamiento rápido; cualquier toque la frena.
+- Portadas propias: en el menú del cuaderno, "Cambiar portada…" (galería) y "Volver a la portada
+  de color". Se guardan en filesDir/covers/<uid>.webp (3:4, recortada al centro). Entran al
+  backup pero no se suben a la nube: son de este dispositivo.
+- Hoja oscura (🌙 en la barra): papel carbón y todas las plantillas (rayada, cuadriculada,
+  punteada, Cornell, pentagrama y las propias) con líneas suaves. La tinta que casi no se ve sobre
+  el carbón (negro, gris, azul marino) se ve clara. Solo pantalla: lo guardado, el PDF y el PNG
+  exportados no cambian. Las páginas de un PDF siguen blancas.
+- Colores rápidos: 5 colores justo después de 🎨 (negro, azul, rojo, verde, naranja). Un toque los
+  elige (y, desde el borrador o el lazo, vuelve a la pluma); mantener presionado guarda ahí el
+  color actual.

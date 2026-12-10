@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,27 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     var downloadingModel by mutableStateOf(false)
         private set
 
+    /** Portadas propias de los cuadernos (solo en este dispositivo). */
+    val covers = CoverStore(app)
+
+    /** Portada nueva desde la galería para el cuaderno [uid]. */
+    fun setCover(uid: String, uri: Uri) {
+        viewModelScope.launch {
+            if (!covers.set(uid, uri)) pdfError = "No se pudo usar esa imagen como portada."
+        }
+    }
+
+    /** Vuelve a la portada de color de siempre. */
+    fun removeCover(uid: String) {
+        viewModelScope.launch { covers.remove(uid) }
+    }
+
     init {
+        // Portadas de cuadernos borrados (aquí o en otro dispositivo): se limpian una vez al abrir.
+        viewModelScope.launch {
+            val list = notebooks.first { it != null }.orEmpty()
+            com.gabi.gabnote.data.media.CoverFiles.prune(getApplication(), list.mapTo(HashSet()) { it.uid })
+        }
         viewModelScope.launch {
             modelReady = runCatching { com.gabi.gabnote.ml.Handwriting.isModelReady() }.getOrDefault(false)
         }

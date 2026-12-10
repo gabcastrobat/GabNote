@@ -9,6 +9,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import android.widget.FrameLayout
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
@@ -156,7 +159,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val ids = waitingInk.keys.toList()
         for ((id, stroke) in waitingInk) {
             val pen = penOfStroke.remove(id) ?: PenType.BALLPOINT
-            doc.commit(Change(removed = emptyList(), added = listOf(InkItem(doc.newId(), doc.nextZ(), pen, stroke))))
+            doc.commit(Change(removed = emptyList(), added = listOf(InkItem(doc.newId(), doc.nextZ(), pen, storedStroke(id, stroke)))))
         }
         waitingInk.clear()
         inProgress.removeFinishedStrokes(ids.toSet())
@@ -164,6 +167,18 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     /** Avisa a la barra para refrescar deshacer/rehacer. */
     var onDocumentChanged: (() -> Unit)? = null
+
+    /**
+     * Hoja oscura (solo pantalla): papel carbón, plantillas suaves y la tinta oscura se ve clara.
+     * Lo guardado no cambia: un trazo negro sigue siendo negro en la base, el PDF y el PNG.
+     */
+    var darkPaper: Boolean
+        get() = committed.darkPaper
+        set(value) {
+            if (committed.darkPaper == value) return
+            committed.darkPaper = value
+            setBackgroundColor(if (value) Colors.DARK_DESK else LIGHT_DESK)
+        }
 
     /** Formato de la hoja actual (fondo). */
     var template: PageTemplate
@@ -391,7 +406,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     init {
         // Fuera de la hoja (al alejar) se ve este gris; la hoja la pinta CommittedStrokesView.
-        setBackgroundColor(0xFFE4E6EC.toInt())
+        setBackgroundColor(LIGHT_DESK)
         inProgress.textureBitmapStore = Textures.store
         addView(committed, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(inProgress, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -408,6 +423,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        stopFling()
         if (oldw <= 0 || oldh <= 0) {
             // Primera vez: donde me quedé (etapa 37) o el zoom de ajuste.
             val saved = pendingView
@@ -445,6 +461,12 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Cualquier toque nuevo (dedo o lápiz) frena la inercia del desplazamiento.
+            stopFling()
+            // El índice de letra a mano espera a que la app quede quieta (ver HandwritingIndex).
+            com.gabi.gabnote.ml.HandwritingIndex.noteUserActivity()
+        }
         // El asa del cuadro de texto (dedo o lápiz) cambia su ancho.
         if (textEditor.active && (textEditor.isDragging ||
                 (event.actionMasked == MotionEvent.ACTION_DOWN && textEditor.hitsHandle(event.x, event.y)))
@@ -456,6 +478,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     }
 
     override fun onDetachedFromWindow() {
+        stopFling()
         finishTextEdit()
         super.onDetachedFromWindow()
     }
@@ -490,6 +513,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private var fingerLastX = 0f
     private var fingerLastY = 0f
     private val minSwipe = 90f * density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+
+    /** Velocidad del dedo, para la inercia al soltar un desplazamiento. */
+    private var velocity: VelocityTracker? = null
 
     // Regla con dos dedos
     private var rulerStartMidX = 0f
@@ -509,6 +536,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             MotionEvent.ACTION_DOWN -> {
                 val x = event.x
                 val y = event.y
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain().also { it.addMovement(event) }
                 inputToPage.set(viewport.screenToPage)
                 inputToPage.invert(pageToInput)
                 fingerLastX = x
@@ -548,6 +577,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                 if (fingerAction == FingerAction.MANIPULATE) cancelManipulation()
                 val wasViewGesture = fingerAction == FingerAction.PAN
                 fingerAction = when {
+                    // Arreglo: un tercer dedo (o la palma) ya no corta el pellizco en curso.
+                    fingerAction == FingerAction.PINCH -> FingerAction.PINCH
                     event.pointerCount == 2 && rulerUnderFingers(event) -> {
                         if (wasViewGesture) endViewGesture()
                         startRulerGesture(event)
@@ -572,8 +603,22 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(event)
                 if (linkHold != null && hypot(event.x - swipeX, event.y - swipeY) > 12f * density) cancelLinkHold()
                 when (fingerAction) {
+                    FingerAction.SWIPE -> {
+                        // Arreglo: en el zoom de ajuste un dedo solo pasaba de hoja, y en horizontal
+                        // no se podía bajar por la hoja (se ve menos de la mitad). Ahora, si el
+                        // dedo va claramente en vertical, desplaza; en horizontal sigue pasando de hoja.
+                        val dx = event.x - swipeX
+                        val dy = event.y - swipeY
+                        if (abs(dy) > touchSlop && abs(dy) > 1.2f * abs(dx) && canScrollVertically()) {
+                            cancelLinkHold()
+                            beginViewGesture()
+                            fingerAction = FingerAction.PAN
+                            updateViewGesture(viewport.scale, viewport.tx, viewport.ty + event.y - fingerLastY)
+                        }
+                    }
                     FingerAction.MANIPULATE -> updateManipulation(event.x, event.y)
                     FingerAction.PAN -> updateViewGesture(
                         viewport.scale, viewport.tx + event.x - fingerLastX, viewport.ty + event.y - fingerLastY,
@@ -599,23 +644,13 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
             MotionEvent.ACTION_POINTER_UP -> when (fingerAction) {
                 FingerAction.RULER -> fingerAction = FingerAction.NONE
-                FingerAction.PINCH -> {
-                    // Queda un dedo: el gesto termina (el que queda no hace nada hasta soltar).
-                    endViewGesture()
-                    fingerAction = FingerAction.NONE
-                    if (fingerMode && twoFingerAtFit && event.pointerCount >= 2) {
-                        val dx = (event.getX(0) + event.getX(1)) / 2 - twoFingerSwipeX
-                        val dy = (event.getY(0) + event.getY(1)) / 2 - twoFingerSwipeY
-                        if (abs(dx) > minSwipe && abs(dx) > 1.5f * abs(dy)) {
-                            resetToFit()
-                            onSwipe?.invoke(dx < 0)
-                        }
-                    }
-                }
+                FingerAction.PINCH -> pinchFingerUp(event)
                 else -> Unit
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                velocity?.recycle()
+                velocity = null
                 if (fingerAction == FingerAction.MANIPULATE) cancelManipulation()
                 if (fingerAction == FingerAction.PAN || fingerAction == FingerAction.PINCH) endViewGesture()
                 fingerAction = FingerAction.NONE
@@ -629,7 +664,11 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                         endManipulation()
                     }
                     FingerAction.SWIPE, FingerAction.PAN -> {
-                        if (fingerAction == FingerAction.PAN) endViewGesture()
+                        if (fingerAction == FingerAction.PAN) {
+                            velocity?.addMovement(event)
+                            // Inercia: si el dedo iba rápido, la hoja sigue deslizándose y frena sola.
+                            if (!startFling(event.getPointerId(event.actionIndex))) endViewGesture()
+                        }
                         val dx = event.x - swipeX
                         val dy = event.y - swipeY
                         val isTap = hypot(dx, dy) < 12f * density && event.eventTime - downTime < 300
@@ -643,8 +682,96 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                     else -> Unit
                 }
                 fingerAction = FingerAction.NONE
+                velocity?.recycle()
+                velocity = null
             }
         }
+    }
+
+    /**
+     * Se levanta un dedo del pellizco. Arreglo: antes el gesto terminaba ahí y el dedo que quedaba
+     * no hacía nada hasta soltarlo. Ahora, con 3 dedos sigue el pellizco con los otros dos; con
+     * uno, sigue como desplazamiento (si hay zoom o es hoja continua).
+     */
+    private fun pinchFingerUp(event: MotionEvent) {
+        if (event.pointerCount > 2) {
+            startPinch(event, skipIndex = event.actionIndex)
+            return
+        }
+        // Modo dedo: deslizar con dos dedos en el zoom de ajuste pasa de hoja.
+        if (fingerMode && twoFingerAtFit && event.pointerCount >= 2) {
+            val dx = (event.getX(0) + event.getX(1)) / 2 - twoFingerSwipeX
+            val dy = (event.getY(0) + event.getY(1)) / 2 - twoFingerSwipeY
+            if (abs(dx) > minSwipe && abs(dx) > 1.5f * abs(dy)) {
+                endViewGesture()
+                fingerAction = FingerAction.NONE
+                resetToFit()
+                onSwipe?.invoke(dx < 0)
+                return
+            }
+        }
+        if (event.pointerCount == 2 && (isZoomedIn() || continuous || canScrollVertically())) {
+            val rest = if (event.actionIndex == 0) 1 else 0
+            fingerLastX = event.getX(rest)
+            fingerLastY = event.getY(rest)
+            fingerAction = FingerAction.PAN
+            return
+        }
+        endViewGesture()
+        fingerAction = FingerAction.NONE
+    }
+
+    /** La hoja es más alta que la vista: hay hacia dónde desplazar en vertical. */
+    private fun canScrollVertically(): Boolean = pageHeight * viewport.scale > height + 1f
+
+    // ---- Inercia (fling) -------------------------------------------------------------------------
+
+    private val scroller = OverScroller(context)
+    private var flinging = false
+    private val flingStep = object : Runnable {
+        override fun run() {
+            if (!flinging) return
+            if (scroller.computeScrollOffset()) {
+                updateViewGesture(viewport.scale, scroller.currX.toFloat(), scroller.currY.toFloat())
+            }
+            if (scroller.isFinished) {
+                flinging = false
+                endViewGesture()
+            } else {
+                postOnAnimation(this)
+            }
+        }
+    }
+
+    /** Empieza la inercia con la velocidad del dedo [pointerId]; false si iba lento. */
+    private fun startFling(pointerId: Int): Boolean {
+        val tracker = velocity ?: return false
+        val config = ViewConfiguration.get(context)
+        tracker.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+        val vx = tracker.getXVelocity(pointerId)
+        val vy = tracker.getYVelocity(pointerId)
+        if (hypot(vx, vy) < config.scaledMinimumFlingVelocity * 4f) return false
+        val pw = PageSize.WIDTH * viewport.scale
+        val ph = pageHeight * viewport.scale
+        val minX = if (pw > width) (width - pw).toInt() else viewport.tx.toInt()
+        val minY = if (ph > height) (height - ph).toInt() else viewport.ty.toInt()
+        scroller.fling(
+            viewport.tx.toInt(), viewport.ty.toInt(), vx.toInt(), vy.toInt(),
+            minX, if (pw > width) 0 else viewport.tx.toInt(),
+            minY, if (ph > height) 0 else viewport.ty.toInt(),
+        )
+        flinging = true
+        postOnAnimation(flingStep)
+        return true
+    }
+
+    /** Frena la inercia (toque nuevo, cambio de hoja, giro): la hoja queda donde está, nítida. */
+    private fun stopFling() {
+        if (!flinging) return
+        flinging = false
+        scroller.forceFinished(true)
+        removeCallbacks(flingStep)
+        endViewGesture()
     }
 
     private fun lensSourceOnScreen(): RectF {
@@ -812,6 +939,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         cancelHold()
         strokeId?.let {
             inProgress.cancelStroke(it, event)
+            trueColorOfStroke.remove(it)
             penOfStroke.remove(it)
         }
         strokeId = null
@@ -860,6 +988,28 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private fun brushFor(pen: Tool.Pen) = Pens.brush(pen.type, sizeOf(pen), Colors.forPen(pen.type, inkColor))
 
     /**
+     * Pincel del trazo EN CURSO: con la hoja oscura, en el color con que se ve (si no, la tinta
+     * negra sería invisible mientras se escribe). Al terminar se guarda con el color de verdad
+     * ([trueColorOfStroke]).
+     */
+    private fun liveBrushFor(pen: Tool.Pen): androidx.ink.brush.Brush {
+        val brush = brushFor(pen)
+        if (!committed.isDark) return brush
+        val shown = Colors.onDarkPaper(brush.colorIntArgb)
+        return if (shown == brush.colorIntArgb) brush else brush.copyWithColorIntArgb(shown)
+    }
+
+    /** Color real de cada trazo en curso que se dibuja con otro color (hoja oscura). */
+    private val trueColorOfStroke = HashMap<InProgressStrokeId, Int>()
+
+    /** El trazo terminado, con su color de verdad (deshace el cambio de [liveBrushFor]). */
+    private fun storedStroke(id: InProgressStrokeId, stroke: Stroke): Stroke {
+        val color = trueColorOfStroke.remove(id) ?: return stroke
+        if (color == stroke.brush.colorIntArgb) return stroke
+        return runCatching { stroke.copy(stroke.brush.copyWithColorIntArgb(color)) }.getOrDefault(stroke)
+    }
+
+    /**
      * El trazo en curso tal como entra (hoja, tiempo, presión, inclinación), para la autoforma:
      * sus puntos se usan para reconocer la figura y, al convertirla, el trazo a mano se guarda
      * igual que si se hubiera soltado el lápiz, para que deshacer lo devuelva.
@@ -874,8 +1024,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     private fun startInk(pen: Tool.Pen, event: MotionEvent, x: Float, y: Float) {
         predictor.record(event)
-        val id = inProgress.startStroke(event, strokePointerId, brushFor(pen), inputToPage)
+        val live = liveBrushFor(pen)
+        val id = inProgress.startStroke(event, strokePointerId, live, inputToPage)
         penOfStroke[id] = pen.type
+        brushFor(pen).colorIntArgb.let { if (it != live.colorIntArgb) trueColorOfStroke[id] = it }
         strokeId = id
         currentPen = pen
         strokePoints.clear()
@@ -957,6 +1109,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         // El trazo a mano se deja de mostrar; la figura se ve como vista previa mientras el lápiz
         // sigue apoyado (se puede ajustar el tamaño) y se guarda al soltar.
         inProgress.cancelStroke(id, null)
+        trueColorOfStroke.remove(id)
         penOfStroke.remove(id)
         strokeId = null
         autoResult = result
@@ -1020,7 +1173,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         run {
             for ((id, stroke) in strokes) {
                 val pen = penOfStroke.remove(id) ?: PenType.BALLPOINT
-                val item = InkItem(doc.newId(), doc.nextZ(), pen, stroke)
+                val item = InkItem(doc.newId(), doc.nextZ(), pen, storedStroke(id, stroke))
                 if (isLateDot(item)) continue
                 appendingInk = item
                 try {
@@ -1176,7 +1329,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         rulerDownTime = event.eventTime
         fillRulerInput(event.getX(index), event.getY(index), event.eventTime, event.getPressure(index),
             event.getAxisValue(MotionEvent.AXIS_TILT, index))
-        val id = inProgress.startStroke(rulerInput, brushFor(pen), viewport.pageToScreen)
+        val live = liveBrushFor(pen)
+        val id = inProgress.startStroke(rulerInput, live, viewport.pageToScreen)
+        brushFor(pen).colorIntArgb.let { if (it != live.colorIntArgb) trueColorOfStroke[id] = it }
         penOfStroke[id] = pen.type
         strokeId = id
     }
@@ -1698,6 +1853,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     /** Lleva la vista a [view]; si el lienzo todavía no tiene tamaño, lo hace al medirlo. */
     fun restoreView(view: SavedView) {
+        stopFling()
         if (width <= 0 || height <= 0) {
             pendingView = view
             return
@@ -1735,6 +1891,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private fun isZoomedIn(): Boolean = zoomRatio() > 1.01f
 
     fun resetToFit() {
+        stopFling()
         applyViewport(fitScale(), 0f, 0f)
     }
 
@@ -1800,18 +1957,34 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private var pinchPageX = 0f
     private var pinchPageY = 0f
 
-    private fun startPinch(event: MotionEvent) {
-        pinchStartSpan = hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0)).coerceAtLeast(1f)
+    /** Dedos del pellizco (por id: los índices cambian cuando entra o sale otro dedo). */
+    private var pinchIdA = 0
+    private var pinchIdB = 1
+
+    private fun startPinch(event: MotionEvent, skipIndex: Int = -1) {
+        var a = -1
+        var b = -1
+        for (i in 0 until event.pointerCount) {
+            if (i == skipIndex) continue
+            if (a < 0) a = i else if (b < 0) b = i
+        }
+        if (a < 0 || b < 0) return
+        pinchIdA = event.getPointerId(a)
+        pinchIdB = event.getPointerId(b)
+        pinchStartSpan = hypot(event.getX(b) - event.getX(a), event.getY(b) - event.getY(a)).coerceAtLeast(1f)
         pinchStartScale = viewport.scale
-        val p = toScreenPage((event.getX(0) + event.getX(1)) / 2, (event.getY(0) + event.getY(1)) / 2)
+        val p = toScreenPage((event.getX(a) + event.getX(b)) / 2, (event.getY(a) + event.getY(b)) / 2)
         pinchPageX = p[0]
         pinchPageY = p[1]
     }
 
     private fun updatePinch(event: MotionEvent) {
-        val span = hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
-        val fx = (event.getX(0) + event.getX(1)) / 2
-        val fy = (event.getY(0) + event.getY(1)) / 2
+        val a = event.findPointerIndex(pinchIdA)
+        val b = event.findPointerIndex(pinchIdB)
+        if (a < 0 || b < 0) return
+        val span = hypot(event.getX(b) - event.getX(a), event.getY(b) - event.getY(a))
+        val fx = (event.getX(a) + event.getX(b)) / 2
+        val fy = (event.getY(a) + event.getY(b)) / 2
         val fit = fitScale()
         val s = (pinchStartScale * span / pinchStartSpan).coerceIn(fit * MIN_ZOOM, fit * MAX_ZOOM)
         updateViewGesture(s, fx - pinchPageX * s, fy - pinchPageY * s, badge = true)
@@ -1890,6 +2063,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     }
 
     private companion object {
+        /** Gris de fuera de la hoja (al alejar) con la hoja clara. */
+        const val LIGHT_DESK = 0xFFE4E6EC.toInt()
+
         const val MIN_ZOOM = 0.5f
         const val MAX_ZOOM = 4f
 

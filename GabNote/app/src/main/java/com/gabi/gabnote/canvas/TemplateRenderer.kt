@@ -25,13 +25,42 @@ class TemplateRenderer {
         const val SIDE_MARGIN = 60f
     }
 
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC9D6E8.toInt(); strokeWidth = 1.5f }
-    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFDDE4EE.toInt(); strokeWidth = 1.2f }
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFAEB8C6.toInt(); strokeWidth = 4f; strokeCap = Paint.Cap.ROUND
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.5f }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.2f }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 4f; strokeCap = Paint.Cap.ROUND }
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f }
+    private val staff = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.4f }
+
+    /**
+     * Hoja oscura: todas las plantillas (rayada, cuadriculada, punteada, Cornell, pentagrama y las
+     * propias) con líneas de contraste suave sobre el papel carbón. Solo de pantalla.
+     */
+    var dark: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyPalette()
+        }
+
+    init {
+        applyPalette()
     }
-    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE2A0A0.toInt(); strokeWidth = 2f }
-    private val staff = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFA9B4C4.toInt(); strokeWidth = 1.4f }
+
+    private fun applyPalette() {
+        if (dark) {
+            line.color = 0xFF3A4658.toInt()
+            grid.color = 0xFF2C3440.toInt()
+            dot.color = 0xFF56606F.toInt()
+            accent.color = 0xFF7A4B52.toInt()
+            staff.color = 0xFF4A5567.toInt()
+        } else {
+            line.color = 0xFFC9D6E8.toInt()
+            grid.color = 0xFFDDE4EE.toInt()
+            dot.color = 0xFFAEB8C6.toInt()
+            accent.color = 0xFFE2A0A0.toInt()
+            staff.color = 0xFFA9B4C4.toInt()
+        }
+    }
 
     private val visible = RectF()
     private val inverse = Matrix()
@@ -140,10 +169,29 @@ class TemplateRenderer {
     private val imageRect = RectF()
 
     /**
+     * Plantilla propia en la hoja oscura: el blanco del papel pasa al carbón de la hoja y las
+     * líneas oscuras pasan a gris claro (inversión suave, por canal: blanco → 31, negro → 200).
+     */
+    private val darkImageFilter = run {
+        val k = (200f - 31f) / 255f
+        android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix(
+                floatArrayOf(
+                    -k, 0f, 0f, 0f, 200f,
+                    0f, -k, 0f, 0f, 202f,
+                    0f, 0f, -k, 0f, 208f,
+                    0f, 0f, 0f, 1f, 0f,
+                )
+            )
+        )
+    }
+
+    /**
      * Dibuja la imagen de una plantilla propia ajustada a la hoja sin deformarla (entera, centrada).
      * [m] lleva de la hoja al Canvas.
      */
     fun drawImage(canvas: Canvas, image: android.graphics.Bitmap, m: Matrix, pageHeight: Float = PageSize.HEIGHT) {
+        imagePaint.colorFilter = if (dark) darkImageFilter else null
         val s = minOf(PageSize.WIDTH / image.width, PageSize.HEIGHT / image.height)
         val w = image.width * s
         val h = image.height * s

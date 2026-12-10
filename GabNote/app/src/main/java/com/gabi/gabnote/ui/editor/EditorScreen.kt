@@ -270,6 +270,7 @@ fun EditorScreen(
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
+                canvas.darkPaper = vm.darkPaper
                 canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)
                 if (canvas.document !== vm.document) {
                     canvas.document = vm.document

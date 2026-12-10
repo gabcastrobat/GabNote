@@ -112,6 +112,8 @@ fun Toolbar(
             }
             EmojiButton(ToolIcon.ERASER, active = tool is Tool.Eraser, onClick = { vm.selectEraser() })
             ColorButton(vm)
+            // Acceso rápido: 5 colores a un toque, sin abrir el selector.
+            QuickColors(vm)
 
             Separator()
 
@@ -142,6 +144,7 @@ fun Toolbar(
             EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = onOpenSide)
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
+            EmojiButton(ToolIcon.DARK_PAPER, active = vm.darkPaper, onClick = vm::toggleDarkPaper)
             // Etapa 19: alternar modo dedo (en la tablet con lápiz viene apagado).
             EmojiButton(ToolIcon.FINGER_MODE, active = vm.fingerMode, onClick = vm::toggleFingerMode)
 
@@ -203,6 +206,7 @@ fun CompactToolbar(
             EmojiButton(penIcon, active = tool is Tool.Pen, onClick = { sheet = CompactSheet.PENS })
             EmojiButton(ToolIcon.ERASER, active = tool is Tool.Eraser, onClick = { vm.selectEraser() })
             ColorButton(vm)
+            QuickColors(vm, compact = true)
             if (hasOptions) EmojiButton(ToolIcon.TOOL_OPTIONS, onClick = { sheet = CompactSheet.OPTIONS })
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
@@ -251,6 +255,7 @@ fun CompactToolbar(
                     EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
                     EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = { close(); onExportPdf() })
                     EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = { close(); onOpenSide() })
+                    EmojiButton(ToolIcon.DARK_PAPER, active = vm.darkPaper, onClick = { vm.toggleDarkPaper(); close() })
                 }
             }
         }
@@ -424,6 +429,54 @@ private fun ColorButton(vm: EditorViewModel) {
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Los 5 colores de acceso rápido, al lado de las plumas. Un toque cambia el color (y, si estaba
+ * el borrador o el lazo, vuelve a la última pluma para escribir enseguida). Mantener presionado
+ * guarda ahí el color actual. Con el resaltador se ven en su tono pastel.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickColors(vm: EditorViewModel, compact: Boolean = false) {
+    val tool = vm.tool
+    val highlighter = tool is Tool.Pen && tool.type == PenType.HIGHLIGHTER
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val cell = if (compact) 34.dp else 38.dp
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        vm.quickColors.forEachIndexed { slot, c ->
+            val selected = (c or 0xFF000000.toInt()) == vm.inkColor
+            val shown = if (highlighter) Colors.pastel(c) else c
+            Box(
+                Modifier
+                    .size(width = cell, height = ButtonSize)
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { vm.pickQuickColor(c) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            vm.saveQuickColor(slot, vm.inkColor)
+                        },
+                    )
+                    .semantics {
+                        contentDescription = "Color rápido ${slot + 1}"
+                        role = Role.Button
+                        this.selected = selected
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(if (selected) 30.dp else 26.dp)
+                        .border(if (selected) 3.dp else 0.dp, if (selected) Accent else Color.Transparent, CircleShape)
+                        .padding(if (selected) 4.dp else 0.dp)
+                        .clip(CircleShape)
+                        .background(Color(shown))
+                        .border(1.dp, Color(0x22000000), CircleShape),
+                )
             }
         }
     }

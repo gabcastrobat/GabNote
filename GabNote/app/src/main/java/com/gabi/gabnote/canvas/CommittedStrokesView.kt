@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.RenderNode
 import android.view.View
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import com.gabi.gabnote.tools.Colors
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.tools.TextFonts
 import com.gabi.gabnote.tools.Textures
@@ -31,6 +32,48 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     private val renderer = CanvasStrokeRenderer.create(Textures.store)
     private val templateRenderer = TemplateRenderer()
     private val media = MediaCache(context).also { it.onLoaded = { invalidate() } }
+
+    /**
+     * Hoja oscura (solo pantalla): papel carbón, plantillas con líneas suaves y la tinta oscura se
+     * ve clara. En las páginas de un PDF no se aplica (el PDF sigue blanco y la tinta, normal).
+     */
+    var darkPaper: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            darkStrokes.clear()
+            darkTexts.clear()
+            invalidate()
+        }
+
+    /** La hoja actual se ve oscura (no en una página de PDF). */
+    val isDark: Boolean get() = darkPaper && pdfPage == null
+
+    /** Copias de los trazos con el color de pantalla de la hoja oscura (reusan la malla). */
+    private val darkStrokes = java.util.WeakHashMap<InkItem, androidx.ink.strokes.Stroke>()
+    private val darkTexts = java.util.WeakHashMap<TextItem, TextItem>()
+
+    private fun displayStroke(item: InkItem): androidx.ink.strokes.Stroke {
+        if (!isDark) return item.stroke
+        return darkStrokes.getOrPut(item) {
+            val brush = item.stroke.brush
+            val shown = Colors.onDarkPaper(brush.colorIntArgb)
+            if (shown == brush.colorIntArgb) item.stroke
+            else runCatching { item.stroke.copy(brush.copyWithColorIntArgb(shown)) }.getOrDefault(item.stroke)
+        }
+    }
+
+    private fun displayText(item: TextItem): TextItem {
+        if (!isDark) return item
+        return darkTexts.getOrPut(item) {
+            val shown = Colors.onDarkPaper(item.color)
+            if (shown == item.color) item
+            else TextItem(
+                item.id, item.z, item.text, item.font, shown, item.cx, item.cy, item.size, item.rotation,
+                item.w, item.h, item.boxWidth, item.bold,
+            )
+        }
+    }
 
     var template: PageTemplate = PageTemplate.BLANK
         set(value) {
@@ -228,13 +271,19 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     /** Vista previa de mover/escalar/rotar: [transform] en coordenadas de la hoja. */
     fun previewTransform(ids: Set<Long>, transform: Matrix?) {
         if (transform == null) {
+            if (movingIds.isEmpty()) return
             movingIds = emptySet()
             selectionTransform.reset()
-        } else {
-            movingIds = ids
-            selectionTransform.set(transform)
+            invalidate()
+            return
         }
-        invalidate()
+        val sameIds = ids == movingIds
+        movingIds = ids
+        selectionTransform.set(transform)
+        // Arreglo (lentitud al mover una selección): la hoja grabada ya no tiene lo que se mueve,
+        // así que a cada cuadro solo se dibuja la selección encima. Antes se volvía a grabar la
+        // hoja ENTERA en cada movimiento del lápiz o del dedo.
+        if (sameIds) super.invalidate() else invalidate()
     }
 
     /** Lupa (la fija [NoteCanvasView]); si está activa se dibuja su recuadro y su ventana. */
@@ -386,7 +435,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
                 contentNode.setPosition(0, 0, width, height)
                 val recording = contentNode.beginRecording(width, height)
                 try {
-                    drawContent(recording, base)
+                    drawContent(recording, base, skipMoving = true)
                 } finally {
                     contentNode.endRecording()
                 }
@@ -396,6 +445,13 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
             }
             canvas.drawRenderNode(contentNode)
             for (item in appended) drawStroke(canvas, item, base)
+            // Lo que se está moviendo, encima, con la transformación de la vista previa.
+            val doc = document
+            if (doc != null && movingIds.isNotEmpty()) {
+                combined.set(selectionTransform)
+                combined.postConcat(base)
+                drawPage(canvas, doc, base, preview = true, onlyMoving = true)
+            }
         } else {
             // Durante un gesto (capa congelada) o al dibujar en un Bitmap (miniatura de etiqueta).
             drawContent(canvas, base)
@@ -406,32 +462,41 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     }
 
     /** El papel, el fondo, los elementos y los enlaces, con la matriz [base]. */
-    private fun drawContent(canvas: Canvas, base: Matrix) {
-        // El papel: blanco dentro de la hoja; fuera queda el fondo gris del lienzo.
+    private fun drawContent(canvas: Canvas, base: Matrix, skipMoving: Boolean = false) {
+        // El papel: blanco (o carbón con la hoja oscura) dentro de la hoja; fuera queda el fondo del lienzo.
         pageScreenRect.set(0f, 0f, PageSize.WIDTH, pageHeight)
         base.mapRect(pageScreenRect)
+        paperPaint.color = if (isDark) Colors.DARK_PAPER else Color.WHITE
         canvas.drawRect(pageScreenRect, paperPaint)
         drawPdf(canvas, base, sharp = frozen == null)
+        templateRenderer.dark = isDark
         templateRenderer.draw(canvas, template, base, width, height, pageHeight)
         templateImage?.let { templateRenderer.drawImage(canvas, it, base, pageHeight) }
         val doc = document
         if (doc != null) {
             combined.set(selectionTransform)
             combined.postConcat(base)
-            drawPage(canvas, doc, base, preview = true)
+            drawPage(canvas, doc, base, preview = true, skipMoving = skipMoving)
         }
         drawLinks(canvas, base)
     }
 
     /** Dibuja todas las capas de la hoja con la matriz [base] (pantalla o ventana de la lupa). */
-    fun drawPage(canvas: Canvas, doc: PageDocument, base: Matrix, preview: Boolean = false) {
+    fun drawPage(
+        canvas: Canvas, doc: PageDocument, base: Matrix, preview: Boolean = false,
+        skipMoving: Boolean = false, onlyMoving: Boolean = false,
+    ) {
         // Etapa 27: solo lo que está a la vista (en una hoja continua puede haber mucho más abajo).
         canvas.getClipBounds(clipScreen)
         visiblePage.set(clipScreen)
         base.invert(baseInverse)
         baseInverse.mapRect(visiblePage)
         visiblePage.inset(-CULL_MARGIN, -CULL_MARGIN)
-        val visibleItems = doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
+        val visibleItems = when {
+            onlyMoving -> doc.items.filter { it.id in movingIds }
+            skipMoving && movingIds.isNotEmpty() -> doc.items.filter { it.id !in movingIds && isVisible(it) }
+            else -> doc.items.filter { (preview && it.id in movingIds) || isVisible(it) }
+        }
         // Etapa 29a: capa por capa, de abajo arriba; dentro de cada una, el orden de siempre.
         for (group in LayerInfo.visibleGroups(visibleItems, layers) { doc.layerKey(it) }) drawGroup(canvas, doc, group, base, preview)
     }
@@ -521,14 +586,14 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
     private fun drawStroke(canvas: Canvas, item: InkItem, matrix: Matrix) {
         canvas.save()
         canvas.concat(matrix)
-        renderer.draw(canvas, item.stroke, matrix)
+        renderer.draw(canvas, displayStroke(item), matrix)
         canvas.restore()
     }
 
     private fun drawText(canvas: Canvas, item: TextItem, matrix: Matrix) {
         // Etapa 22: el cuadro que se está editando lo dibuja su EditText.
         if (item.id == hiddenTextId) return
-        TextRender.draw(canvas, context, item, matrix, cached = true)
+        TextRender.draw(canvas, context, displayText(item), matrix, cached = true)
     }
 
     /** Cuadro de texto que se está editando (no se dibuja aquí), o -1. */
@@ -550,7 +615,7 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         canvas.drawRoundRect(w, radius, radius, lensShadow)
         canvas.save()
         canvas.clipRect(w)
-        canvas.drawColor(Color.WHITE)
+        canvas.drawColor(if (isDark) Colors.DARK_PAPER else Color.WHITE)
         drawPdf(canvas, lens.pageToWindow, sharp = false)
         templateRenderer.draw(canvas, template, lens.pageToWindow, width, height, pageHeight)
         templateImage?.let { templateRenderer.drawImage(canvas, it, lens.pageToWindow, pageHeight) }

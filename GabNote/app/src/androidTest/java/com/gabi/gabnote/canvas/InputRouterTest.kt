@@ -128,4 +128,32 @@ class InputRouterTest {
         )
         assertEquals(listOf("stylus:down", "stylus:up", "finger:down"), r.calls)
     }
+
+    private fun hover(action: Int, time: Long): MotionEvent {
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { x = 300f; y = 300f })
+        return MotionEvent.obtain(0L, time, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+    }
+
+    @Test
+    fun el_lapiz_cerca_bloquea_el_dedo() {
+        val r = Recorder()
+        val router = InputRouter(r)
+        router.onHoverEvent(hover(MotionEvent.ACTION_HOVER_ENTER, 0))
+        router.onHoverEvent(hover(MotionEvent.ACTION_HOVER_MOVE, 500))
+        r.route(router, event(MotionEvent.ACTION_DOWN, 1_000, 1), event(MotionEvent.ACTION_UP, 1_016, 1))
+        assertEquals(emptyList<String>(), r.calls)
+    }
+
+    @Test
+    fun hover_sin_salida_no_bloquea_los_dedos_para_siempre() {
+        // Arreglo: el sistema no mandó HOVER_EXIT (el lápiz se fue por encima de la barra).
+        val r = Recorder()
+        val router = InputRouter(r)
+        router.onHoverEvent(hover(MotionEvent.ACTION_HOVER_ENTER, 0))
+        router.onHoverEvent(hover(MotionEvent.ACTION_HOVER_MOVE, 100))
+        val later = 100 + InputRouter.HOVER_STALE_MS + 1
+        r.route(router, event(MotionEvent.ACTION_DOWN, later, 1), event(MotionEvent.ACTION_UP, later + 16, 1))
+        assertEquals(listOf("finger:down", "finger:up"), r.calls)
+    }
 }

@@ -40,6 +40,16 @@ class InputRouter(private val target: InputTarget) {
     /** El lápiz está sobre la pantalla sin tocarla (hover). */
     private var stylusHovering = false
 
+    /** Último evento de hover (reloj de los eventos). */
+    private var lastHoverTime = Long.MIN_VALUE / 2
+
+    /**
+     * Arreglo: si el sistema no manda HOVER_EXIT (el lápiz se fue por encima de la barra o salió de
+     * alcance de golpe), [stylusHovering] quedaba en true para siempre y los dedos no hacían nada
+     * (ni desplazar, ni zoom, ni pasar de hoja). Ahora el hover vence a los [HOVER_STALE_MS].
+     */
+    private fun hovering(eventTime: Long) = stylusHovering && eventTime - lastHoverTime < HOVER_STALE_MS
+
     /** El gesto en curso empezó con el lápiz. */
     private var stylusGesture = false
 
@@ -60,8 +70,8 @@ class InputRouter(private val target: InputTarget) {
                 gestureStart = event.eventTime
                 fingerDrawing = fingerDraws && toolType == MotionEvent.TOOL_TYPE_FINGER
                 stylusGesture = isStylus(toolType) || fingerDrawing
-                fingerGesture = !fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER && !stylusHovering &&
-                    (fingerDraws || !palmGuard(event.eventTime))
+                fingerGesture = !fingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER &&
+                    !hovering(event.eventTime) && (fingerDraws || !palmGuard(event.eventTime))
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> if (
@@ -122,6 +132,7 @@ class InputRouter(private val target: InputTarget) {
     fun onHoverEvent(event: MotionEvent): Boolean {
         if (!isStylus(event.getToolType(0))) return false
         lastStylusTime = event.eventTime
+        lastHoverTime = event.eventTime
         stylusHovering = when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> true
             else -> false
@@ -141,5 +152,8 @@ class InputRouter(private val target: InputTarget) {
          * este tiempo se toma como la palma y no hace nada.
          */
         const val PALM_GUARD_MS = 400L
+
+        /** Sin eventos de hover en este tiempo, el lápiz ya no cuenta como "cerca". */
+        const val HOVER_STALE_MS = 1_000L
     }
 }

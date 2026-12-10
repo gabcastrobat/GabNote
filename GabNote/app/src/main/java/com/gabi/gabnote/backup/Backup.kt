@@ -32,6 +32,7 @@ import java.util.zip.ZipOutputStream
  *   Es una foto coherente aunque se esté escribiendo, y es un solo archivo (sin -wal ni -shm).
  * - `media/`, `tags/`, `pdf/`: las fotos y stickers, las miniaturas de etiquetas y los PDF que usa la base.
  * - `page-thumbs/`: las miniaturas de hojas (se pueden rehacer, pero así el panel abre al instante).
+ * - `covers/`: las portadas propias de los cuadernos (<uid>.webp).
  *
  * Restaurar se hace en dos pasos para no tocar la base abierta:
  * 1. [stageRestore] descomprime el .zip en filesDir/restore-staging, abre esa copia con Room (corre
@@ -46,7 +47,8 @@ object Backup {
     private const val DB_NAME = "gabnote.db"
     private const val MANIFEST = "manifest.json"
     private const val DB_ENTRY = "db/$DB_NAME"
-    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "recordings", "page-thumbs")
+    // "covers": portadas propias de los cuadernos (solo de este dispositivo, no van a la nube).
+    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "recordings", "page-thumbs", "covers")
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -97,6 +99,7 @@ object Backup {
             }
             val present = info.files.filter { (kind, name) -> fileFor(app, kind, name).exists() }
             val thumbs = File(app.cacheDir, "page-thumbs").listFiles()?.filter { it.isFile }.orEmpty()
+            val covers = File(app.filesDir, "covers").listFiles()?.filter { it.isFile && it.name.endsWith(".webp") }.orEmpty()
 
             val manifest = Manifest(
                 schemaVersion = info.version,
@@ -124,6 +127,7 @@ object Backup {
             zip.setLevel(Deflater.NO_COMPRESSION)
             for ((kind, name) in present) addFile(zip, folderOf(kind) + "/" + name, fileFor(app, kind, name))
             for (f in thumbs) addFile(zip, "page-thumbs/" + f.name, f)
+            for (f in covers) addFile(zip, "covers/" + f.name, f)
             zip.finish()
             zip.flush()
             return Made(manifest, counting.count)

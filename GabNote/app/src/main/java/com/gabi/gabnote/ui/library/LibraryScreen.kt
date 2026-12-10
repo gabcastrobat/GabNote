@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -78,6 +79,9 @@ private class NotebookActions(
     val toggleFavorite: () -> Unit,
     /** Etapa 27. */
     val toggleContinuous: () -> Unit = {},
+    /** Portada propia: elegir una imagen o volver a la de color. */
+    val changeCover: () -> Unit = {},
+    val removeCover: (() -> Unit)? = null,
 )
 
 /**
@@ -107,6 +111,13 @@ fun LibraryScreen(
     var moveIntoNewFolder by remember { mutableStateOf<NotebookSummary?>(null) }
     var editingFolder by remember { mutableStateOf<FolderEntity?>(null) }
     var deletingFolder by remember { mutableStateOf<FolderEntity?>(null) }
+    // Portada propia: el cuaderno al que se le está eligiendo imagen.
+    var coverFor by remember { mutableStateOf<NotebookSummary?>(null) }
+    val pickCover = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val nb = coverFor
+        coverFor = null
+        if (uri != null && nb != null) vm.setCover(nb.uid, uri)
+    }
     // 📄 Selector de archivos de Android (ACTION_OPEN_DOCUMENT), solo PDF.
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openPdf(uri, onOpen)
@@ -140,6 +151,15 @@ fun LibraryScreen(
         move = { moving = nb },
         toggleFavorite = { vm.setFavorite(nb.id, !nb.favorite) },
         toggleContinuous = { vm.setContinuous(nb.id, !nb.continuous) },
+        changeCover = {
+            coverFor = nb
+            runCatching {
+                pickCover.launch(
+                    androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }.onFailure { vm.pdfError = "No hay un selector de imágenes disponible." }
+        },
+        removeCover = if (vm.covers.has(nb.uid)) ({ vm.removeCover(nb.uid) }) else null,
     )
     val pickPdfAction = {
         runCatching { pickPdf.launch(arrayOf("application/pdf")) }
@@ -149,6 +169,9 @@ fun LibraryScreen(
 
     // Etapa 19: en el celular, una columna con filas compactas.
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
+    // Leer la versión hace que el menú sepa si el cuaderno ya tiene portada propia.
+    @Suppress("UNUSED_VARIABLE") val coverVersion = vm.covers.version
+    androidx.compose.runtime.CompositionLocalProvider(LocalCovers provides vm.covers) {
     Column(
         Modifier
             .fillMaxSize()
@@ -262,6 +285,7 @@ fun LibraryScreen(
             if (showTitles && shownNotebooks.isNotEmpty()) item(key = "h-nb", span = full) { SectionTitle("Cuadernos") }
             items(shownNotebooks, key = { "nb-${it.id}" }) { NotebookCard(it, actions(it)) }
         }
+    }
     }
 
     if (creating) {
@@ -405,6 +429,10 @@ private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActi
             text = { Text(if (continuous) "📄 Cambiar a hojas normales" else "📜 Cambiar a hoja continua") },
             onClick = { onDismiss(); actions.toggleContinuous() },
         )
+        DropdownMenuItem(text = { Text("🖼️ Cambiar portada…") }, onClick = { onDismiss(); actions.changeCover() })
+        actions.removeCover?.let { remove ->
+            DropdownMenuItem(text = { Text("🎨 Volver a la portada de color") }, onClick = { onDismiss(); remove() })
+        }
         DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { onDismiss(); actions.delete() })
     }
 }
@@ -462,15 +490,26 @@ private fun OpenPdfCard(busy: Boolean, onClick: () -> Unit) {
 private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
     val onOpen = actions.open
     var menuOpen by remember { mutableStateOf(false) }
+    val cover = rememberCover(notebook.uid)
     Column {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.75f)
+                .shadow(3.dp, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp))
                 .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp))
                 .background(Color(notebook.coverColor))
                 .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true }),
         ) {
+            // Portada propia: la imagen llena la tapa; el lomo y la etiqueta van encima.
+            if (cover != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = cover,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             // Lomo
             Box(
                 Modifier
@@ -480,11 +519,12 @@ private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
             )
             // Etapa 24: favorito.
             if (notebook.favorite) Text("⭐", fontSize = 22.sp, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
-            // Etiqueta de la portada
+            // Etiqueta de la portada (con imagen propia, abajo, para no tapar el dibujo)
             Box(
                 Modifier
-                    .align(Alignment.Center)
+                    .align(if (cover != null) Alignment.BottomCenter else Alignment.Center)
                     .padding(horizontal = 24.dp)
+                    .padding(bottom = if (cover != null) 14.dp else 0.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color.White.copy(alpha = 0.92f))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -750,6 +790,7 @@ private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val cover = rememberCover(notebook.uid)
         Box(
             Modifier
                 .width(44.dp)
@@ -757,6 +798,14 @@ private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
                 .clip(RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp))
                 .background(Color(notebook.coverColor)),
         ) {
+            if (cover != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = cover,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(Modifier.width(6.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.15f)))
             if (notebook.isPdf) Text("📄", fontSize = 16.sp, modifier = Modifier.align(Alignment.Center))
         }

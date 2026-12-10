@@ -51,8 +51,31 @@ object HandwritingIndex {
     fun isCharging(context: Context): Boolean =
         context.getSystemService(BatteryManager::class.java)?.isCharging == true
 
-    /** ¿Se puede leer ahora sin molestar a la escritura? */
-    fun canRun(context: Context) = !appVisible || isCharging(context)
+    /** Último toque del usuario en el lienzo (reloj uptime). */
+    @Volatile
+    private var lastActivity = 0L
+
+    /** El lienzo avisa en cada toque nuevo (dedo o lápiz). Barato: solo guarda la hora. */
+    fun noteUserActivity() {
+        lastActivity = android.os.SystemClock.uptimeMillis()
+    }
+
+    /**
+     * ¿Se puede leer ahora sin molestar a la escritura?
+     *
+     * Arreglo (congelamientos): antes, con la tablet cargando (por ejemplo, conectada por USB) el
+     * índice leía hojas con ML Kit MIENTRAS se escribía, y el Helio G88 se trababa. Ahora, con la
+     * app a la vista, además de cargar hace falta que nadie haya tocado el lienzo en
+     * [IDLE_BEFORE_INDEX_MS].
+     */
+    fun canRun(context: Context): Boolean {
+        if (!appVisible) return true
+        if (!isCharging(context)) return false
+        return android.os.SystemClock.uptimeMillis() - lastActivity > IDLE_BEFORE_INDEX_MS
+    }
+
+    /** Tiempo sin tocar el lienzo antes de leer hojas con la app a la vista. */
+    const val IDLE_BEFORE_INDEX_MS = 20_000L
 
     /** Al pasar la app a segundo plano. */
     fun scheduleBackground(context: Context) {
@@ -69,6 +92,7 @@ object HandwritingIndex {
             OneTimeWorkRequestBuilder<HandwritingIndexWorker>()
                 .setConstraints(Constraints.Builder().setRequiresCharging(true).build())
                 .setInitialDelay(5, TimeUnit.SECONDS)
+                .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 60, TimeUnit.SECONDS)
                 .build(),
         )
     }
@@ -216,10 +240,17 @@ object HandwritingIndex {
 class HandwritingIndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as GabNoteApp
-        if (!HandwritingIndex.canRun(app)) return Result.success()
+        if (!HandwritingIndex.canRun(app)) {
+            // Con cargador pero en plena escritura: se reintenta más tarde en vez de perder el turno.
+            return if (HandwritingIndex.appVisible && HandwritingIndex.isCharging(app)) Result.retry() else Result.success()
+        }
         val start = System.currentTimeMillis()
         val n = HandwritingIndex.runPending(app.database, app.repository, canContinue = { HandwritingIndex.canRun(app) && !isStopped })
         if (n > 0) Log.i(HandwritingIndex.TAG, "Leídas $n hojas en ${System.currentTimeMillis() - start} ms")
+        // Se paró porque volviste a escribir: lo que falta se lee más tarde (WorkManager reintenta).
+        if (!isStopped && HandwritingIndex.appVisible && HandwritingIndex.isCharging(app) &&
+            !HandwritingIndex.canRun(app)
+        ) return Result.retry()
         return Result.success()
     }
 }

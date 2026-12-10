@@ -141,6 +141,8 @@ fun Toolbar(
             EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = vm::toggleRuler)
             EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = vm::toggleMagnifier)
             EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser() })
+            // Etapa 35: solo la hoja, el láser y pasar de hoja.
+            EmojiButton(ToolIcon.PRESENT, onClick = vm::startPresenting)
             EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = onExportPdf)
             // Etapa 32: material al lado (tocarlo con el panel abierto lo cierra).
             EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = onOpenSide)
@@ -255,6 +257,7 @@ fun CompactToolbar(
                     EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = { vm.toggleRuler(); close() })
                     EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = { vm.toggleMagnifier(); close() })
                     EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
+                    EmojiButton(ToolIcon.PRESENT, onClick = { close(); vm.startPresenting() })
                     EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = { close(); onExportPdf() })
                     EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = { close(); onOpenSide() })
                     EmojiButton(ToolIcon.DARK_PAPER, active = vm.darkPaper, onClick = { vm.toggleDarkPaper(); close() })

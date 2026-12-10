@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -220,11 +221,50 @@ fun EditorScreen(
     // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
     androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
 
+    // Etapa 35: modo presentación. Atrás sale de él (antes que salir del cuaderno); al entrar se
+    // cierran los paneles, la hoja vuelve al zoom de ajuste (así un dedo pasa de hoja) y la
+    // pantalla no se apaga.
+    androidx.activity.compose.BackHandler(enabled = vm.presenting) { vm.stopPresenting() }
+    LaunchedEffect(vm.presenting) {
+        if (vm.presenting) {
+            panel = SidePanel.NONE
+            canvasRef?.resetToFit()
+        }
+    }
+    // Etapa 35: si aparece otra pantalla (proyector, TV, pantalla inalámbrica), se ofrece una vez.
+    var offerPresenting by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(context) {
+        val displays = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        fun check() {
+            if (ProjectionOffer.newExternal(displays) && !vm.presenting) offerPresenting = true
+            if (!ProjectionOffer.any(displays)) offerPresenting = false
+        }
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = check()
+            override fun onDisplayRemoved(displayId: Int) = check()
+            override fun onDisplayChanged(displayId: Int) = Unit
+        }
+        check()
+        displays.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { displays.unregisterDisplayListener(listener) }
+    }
+    if (offerPresenting && !vm.presenting) {
+        AlertDialog(
+            onDismissRequest = { offerPresenting = false },
+            title = { Text("📽️ ¿Modo presentación?") },
+            text = { Text("Parece que estás proyectando la pantalla. El modo presentación deja solo la hoja y el láser.") },
+            confirmButton = {
+                TextButton(onClick = { offerPresenting = false; vm.startPresenting() }) { Text("Presentar") }
+            },
+            dismissButton = { TextButton(onClick = { offerPresenting = false }) { Text("Ahora no") } },
+        )
+    }
+
     // Etapa 34: el escritorio alrededor de la hoja sigue al tema de la interfaz.
     val darkUi = Ui.isDark
 
     // Etapa 32: el editor a la izquierda y, si hay, el material al lado a la derecha.
-    SideBySide(vm.side, onChange = { vm.side.choosing = true }, modifier = modifier) {
+    SideBySide(vm.side, onChange = { vm.side.choosing = true }, modifier = modifier, hidden = vm.presenting) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -262,8 +302,10 @@ fun EditorScreen(
                 canvas.inkColor = vm.inkColor
                 canvas.textStyle = vm.textStyle
                 canvas.shapePen = vm.shapePen
-                canvas.rulerVisible = vm.rulerVisible
-                canvas.magnifierZoom = vm.magnifierZoom
+                // Etapa 35: la regla y la lupa no se muestran al presentar (siguen activas al salir).
+                canvas.rulerVisible = vm.rulerVisible && !vm.presenting
+                canvas.magnifierZoom = if (vm.presenting) 0f else vm.magnifierZoom
+                canvas.keepScreenOn = vm.presenting
                 canvas.template = vm.currentTemplate
                 canvas.templateImage = vm.templateBitmap
                 canvas.continuous = vm.continuous
@@ -285,6 +327,20 @@ fun EditorScreen(
                 }
             },
         )
+
+        // Etapa 20b: aviso de hoja borrada con "Deshacer"; a los 5 s se borra de verdad.
+        LaunchedEffect(vm.pendingDelete) {
+            if (vm.pendingDelete != null) {
+                kotlinx.coroutines.delay(DELETE_UNDO_MS)
+                vm.commitPendingDelete()
+            }
+        }
+
+        // Etapa 35: al presentar solo queda la hoja y, en una esquina, la salida.
+        if (vm.presenting) {
+            PresentingExit(onExit = vm::stopPresenting, modifier = Modifier.align(Alignment.TopEnd))
+            return@SideBySide
+        }
 
         // Etapa 19: en el celular, barra compacta con hojas inferiores.
         if (compact) {
@@ -410,13 +466,6 @@ fun EditorScreen(
             Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp)
         }
 
-        // Etapa 20b: aviso de hoja borrada con "Deshacer"; a los 5 s se borra de verdad.
-        LaunchedEffect(vm.pendingDelete) {
-            if (vm.pendingDelete != null) {
-                kotlinx.coroutines.delay(DELETE_UNDO_MS)
-                vm.commitPendingDelete()
-            }
-        }
         if (!(compact && panel == SidePanel.PAGES)) {
             DeleteSnackbar(
                 vm,
@@ -680,5 +729,74 @@ private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, content: @C
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         ) { content() }
+    }
+}
+
+/**
+ * Etapa 35: la salida del modo presentación, en la esquina de arriba a la derecha. Al entrar se ve
+ * "✕ Salir" unos segundos y luego se desvanece; la esquina sigue respondiendo a un toque.
+ */
+@Composable
+private fun PresentingExit(onExit: () -> Unit, modifier: Modifier = Modifier) {
+    var hint by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(PRESENT_HINT_MS)
+        hint = false
+    }
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (hint) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(600),
+        label = "salir",
+    )
+    Box(
+        modifier
+            .width(PRESENT_CORNER_DP.dp)
+            .height(PRESENT_CORNER_DP.dp)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClickLabel = "Salir del modo presentación",
+                onClick = onExit,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.graphicsLayer { this.alpha = alpha },
+            shape = RoundedCornerShape(18.dp),
+            color = Ui.surface,
+            shadowElevation = 4.dp,
+        ) {
+            Text("✕ Salir", fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+        }
+    }
+}
+
+/** Cuánto se ve "✕ Salir" al entrar al modo presentación. */
+private const val PRESENT_HINT_MS = 3_000L
+
+/** Tamaño de la esquina que sale del modo presentación. */
+private const val PRESENT_CORNER_DP = 88
+
+/**
+ * Etapa 35: otras pantallas conectadas (proyector, TV, pantalla inalámbrica). Recuerda a cuáles ya
+ * se les ofreció el modo presentación, para no volver a preguntar mientras sigan conectadas.
+ */
+private object ProjectionOffer {
+    private val offered = mutableSetOf<Int>()
+
+    private fun external(displays: android.hardware.display.DisplayManager): List<Int> =
+        displays.displays
+            .filter { it.displayId != android.view.Display.DEFAULT_DISPLAY && it.flags and android.view.Display.FLAG_PRIVATE == 0 }
+            .map { it.displayId }
+
+    fun any(displays: android.hardware.display.DisplayManager): Boolean = external(displays).isNotEmpty()
+
+    /** true si hay una pantalla externa a la que todavía no se le ofreció (y la marca como ofrecida). */
+    fun newExternal(displays: android.hardware.display.DisplayManager): Boolean {
+        val now = external(displays)
+        offered.retainAll(now.toSet())
+        val fresh = now.filter { it !in offered }
+        offered += fresh
+        return fresh.isNotEmpty()
     }
 }

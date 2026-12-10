@@ -37,6 +37,7 @@ enum class ToolIcon(val emoji: String, val label: String) {
     UNDO("↩️", "Deshacer"),
     REDO("↪️", "Rehacer"),
     DARK_PAPER("🌙", "Hoja oscura (solo pantalla)"),
+    PRESENT("📽️", "Modo presentación"),
 
     // Celular y modo dedo (Etapa 19)
     FINGER_MODE("☝️", "Modo dedo: un dedo escribe, dos dedos mueven"),

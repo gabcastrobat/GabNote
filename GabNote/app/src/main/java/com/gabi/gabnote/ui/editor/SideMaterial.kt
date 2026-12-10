@@ -337,11 +337,18 @@ private val PaneBg: Color @Composable @ReadOnlyComposable get() = Ui.pane
  * [content] es todo el editor (hoja, barras, paneles); el lienzo se ajusta solo al nuevo ancho.
  */
 @Composable
-fun SideBySide(side: SideMaterial, onChange: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun SideBySide(
+    side: SideMaterial,
+    onChange: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Etapa 35: en el modo presentación el material se esconde (sigue abierto al salir). */
+    hidden: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val total = constraints.maxWidth.toFloat()
         val totalDp = maxWidth.value
-        val open = side.source != null
+        val open = side.source != null && !hidden
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxHeight(), content = content)
             if (open) {

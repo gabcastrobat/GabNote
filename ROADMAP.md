@@ -190,6 +190,14 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Botón que oculta barras y paneles y deja solo la hoja, el láser y pasar hoja.
 - Si detecta que estoy proyectando la pantalla (DisplayManager), ofrece activarlo.
 - Salgo con un toque en una esquina o con el botón atrás.
+- Hecho: botón 📽️ en la barra (en el celular, dentro de 🧰). Al entrar se cierran los paneles, se
+  esconden las barras, las píldoras de abajo, la regla, la lupa y el material al lado (sigue abierto al
+  salir); la hoja vuelve al zoom de ajuste, la herramienta pasa a láser y la pantalla no se apaga.
+  Pasar de hoja: deslizar con un dedo, como siempre. Al salir vuelve la herramienta de antes.
+- Salida: esquina de arriba a la derecha (muestra "✕ Salir" 3 s y luego queda invisible pero activa)
+  o Atrás. No se guarda: al reabrir el cuaderno se está editando.
+- Pantalla externa: si aparece una pantalla que no es la de la tablet (DisplayManager, sin las
+  privadas), pregunta una vez por pantalla si activar el modo presentación.
 
 ### 36 — Arreglos de la revisión (pedido de Gabi tras la etapa 32)
 - Grosor: los mm se pasan a la hoja con una escala fija del equipo (el lado largo de la

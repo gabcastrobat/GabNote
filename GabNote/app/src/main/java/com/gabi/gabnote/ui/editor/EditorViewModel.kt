@@ -698,6 +698,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         leaveNotebook()
+        stopPresenting()
         openJob?.cancel()
         loadJob?.cancel()
         notebookId = id
@@ -1557,6 +1558,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleDarkPaper() {
         darkPaper = !darkPaper
         prefs.edit().putBoolean("dark_paper", darkPaper).apply()
+    }
+
+    /**
+     * Etapa 35: modo presentación. Solo quedan la hoja, el láser y pasar de hoja; al salir vuelve
+     * la herramienta de antes. No se guarda: al reabrir el cuaderno se está editando.
+     */
+    var presenting by mutableStateOf(false)
+        private set
+    private var toolBeforePresenting: Tool? = null
+
+    fun startPresenting() {
+        if (presenting) return
+        toolBeforePresenting = tool
+        selectLaser()
+        presenting = true
+    }
+
+    fun stopPresenting() {
+        if (!presenting) return
+        presenting = false
+        toolBeforePresenting?.let { tool = it }
+        toolBeforePresenting = null
     }
 
     fun selectHighlighter() = selectPen(PenType.HIGHLIGHTER)

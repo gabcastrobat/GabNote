@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,9 +39,9 @@ import com.gabi.gabnote.data.entity.LinkEntity
 import com.gabi.gabnote.data.entity.LinkType
 import com.gabi.gabnote.data.entity.PageEntity
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
 
 /**
  * Elegir adónde lleva un enlace (Etapa 28): una hoja de este cuaderno, otro cuaderno o una página
@@ -103,7 +105,7 @@ fun LinkDialog(
         },
         confirmButton = {
             Row {
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("Quitar enlace", color = Color(0xFFC62828)) }
+                if (onDelete != null) TextButton(onClick = onDelete) { Text("Quitar enlace", color = Ui.danger) }
                 TextButton(onClick = { target?.let { onSave(type, it) } }, enabled = target != null) { Text("Guardar") }
             }
         },
@@ -117,8 +119,8 @@ private fun Choice(label: String, selected: Boolean, fill: Boolean = false, onCl
         Modifier
             .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) Color(0xFFE6E9F7) else Color.Transparent)
-            .border(1.5.dp, if (selected) Accent else Color(0xFFC5CAD6), RoundedCornerShape(10.dp))
+            .background(if (selected) Ui.selected else Color.Transparent)
+            .border(1.5.dp, if (selected) Accent else Ui.line, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) { Text(label, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }

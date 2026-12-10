@@ -176,6 +176,15 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Ajuste: claro, oscuro o seguir al sistema. Aplica a biblioteca, barras y paneles.
 - Opción aparte "Hoja oscura": fondo de hoja oscuro y la tinta negra se ve blanca.
   Es solo de pantalla: lo guardado y el PDF exportado no cambian.
+- Hecho (la hoja oscura ya venía de la 38): Ajustes → Apariencia con Claro, Oscuro e "Igual que el
+  sistema" (de fábrica). Se guarda en este dispositivo (prefs "gabnote", clave ui_theme); no se
+  sincroniza. Los colores de la interfaz salen de ui/theme/Theme.kt (UiColors: LightUi y DarkUi, con
+  `Ui.ink`, `Ui.surface`…); ningún panel tiene colores fijos propios.
+- Queda claro a propósito: la hoja, las miniaturas de hojas y de plantillas, la muestra de trazo del
+  panel de grosor y la etiqueta de la portada (todo eso es papel).
+- Con la interfaz oscura y la hoja blanca, el escritorio alrededor de la hoja es gris oscuro.
+- uiMode va en configChanges: al cambiar el sistema a oscuro, el tema cambia sin recrear la actividad.
+  El primer cuadro sale oscuro con el sistema en oscuro (values-night) o con "Oscuro" elegido.
 
 ### 35 — Modo presentación
 - Botón que oculta barras y paneles y deja solo la hoja, el láser y pasar hoja.

@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +42,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
-private val Tile = Color(0xFFF1F3F7)
-private val Red = Color(0xFFC62828)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val Tile: Color @Composable @ReadOnlyComposable get() = Ui.tile
+private val Red: Color @Composable @ReadOnlyComposable get() = Ui.danger
 
 /** Tiempo que lleva la grabación en curso, al segundo. */
 @Composable
@@ -127,7 +129,7 @@ private fun RecordingRow(rec: RecordingEntity, player: RecordingPlayer, onPlay: 
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (open) Color(0xFFE6E9F7) else Tile)
+            .background(if (open) Ui.selected else Tile)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

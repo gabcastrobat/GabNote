@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
@@ -326,9 +328,9 @@ class SideMaterial(
     }
 }
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val PaneBg = Color(0xFFE9EBF0)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val PaneBg: Color @Composable @ReadOnlyComposable get() = Ui.pane
 
 /**
  * El editor a la izquierda y, si hay material abierto, el divisor y el panel a la derecha.
@@ -362,7 +364,7 @@ private fun Divider(total: Float, onDrag: (Float) -> Unit, onEnd: () -> Unit) {
         Modifier
             .fillMaxHeight()
             .width(SideMaterial.DIVIDER_DP.dp)
-            .background(Color(0xFFD3D7E0))
+            .background(Ui.divider)
             .pointerInput(total) {
                 detectHorizontalDragGestures(onDragEnd = onEnd, onDragCancel = onEnd) { change, dx ->
                     change.consume()
@@ -371,7 +373,7 @@ private fun Divider(total: Float, onDrag: (Float) -> Unit, onEnd: () -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF8A90A0)))
+        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(Ui.faint))
     }
 }
 

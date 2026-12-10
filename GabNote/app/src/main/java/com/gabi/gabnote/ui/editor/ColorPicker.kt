@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,8 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.tools.Colors
 
-private val Muted = Color(0xFF6B7180)
-private val Ink = Color(0xFF1F2330)
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
 
 /**
  * Selector de color: paleta base, últimos 8 usados y selector libre (tono + saturación/brillo).
@@ -102,7 +104,7 @@ private fun Swatch(color: Int, selected: Boolean, size: Int = 40, onClick: () ->
             .size(size.dp)
             .clip(CircleShape)
             .background(Color(color))
-            .border(if (selected) 3.dp else 1.dp, if (selected) Color(0xFF3F51B5) else Color(0x22000000), CircleShape)
+            .border(if (selected) 3.dp else 1.dp, if (selected) Ui.accent else Ui.swatchEdge, CircleShape)
             .clickable(onClick = onClick),
     )
 }
@@ -165,7 +167,7 @@ private fun FreePicker(initial: Int, onPick: (Int) -> Unit) {
                 .size(32.dp)
                 .clip(CircleShape)
                 .background(Color(color))
-                .border(1.dp, Color(0x22000000), CircleShape),
+                .border(1.dp, Ui.swatchEdge, CircleShape),
         )
         Spacer(Modifier.weight(1f))
         TextButton(onClick = { onPick(color) }) { Text("Usar este color") }

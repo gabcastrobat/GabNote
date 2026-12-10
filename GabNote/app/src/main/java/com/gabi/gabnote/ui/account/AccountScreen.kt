@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.account
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,10 +51,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-private val Background = Color(0xFFF4F5F8)
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
+private val Background: Color @Composable @ReadOnlyComposable get() = Ui.background
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
 
 class AccountViewModel(app: Application) : AndroidViewModel(app) {
     private val sync = (app as GabNoteApp).sync
@@ -147,14 +149,14 @@ private fun SignInForm(vm: AccountViewModel, onDone: () -> Unit) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth(),
     )
-    vm.error?.let { Text(it, color = Color(0xFFC62828), fontSize = 14.sp) }
+    vm.error?.let { Text(it, color = Ui.danger, fontSize = 14.sp) }
     Button(
         onClick = { vm.submit(email, password, create, onDone) },
         enabled = !vm.busy,
         colors = ButtonDefaults.buttonColors(containerColor = Accent),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        if (vm.busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.height(18.dp).width(18.dp))
+        if (vm.busy) CircularProgressIndicator(color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp, modifier = Modifier.height(18.dp).width(18.dp))
         else Text(if (create) "Crear cuenta" else "Entrar")
     }
     TextButton(onClick = { create = !create; vm.error = null }, modifier = Modifier.fillMaxWidth()) {
@@ -178,7 +180,7 @@ private fun SignedIn(vm: AccountViewModel, email: String, onDone: () -> Unit) {
         Text("Volver a los cuadernos")
     }
     TextButton(onClick = { vm.signOut() }, modifier = Modifier.fillMaxWidth()) {
-        Text("Cerrar sesión (los cuadernos se quedan en este dispositivo)", color = Color(0xFFC62828))
+        Text("Cerrar sesión (los cuadernos se quedan en este dispositivo)", color = Ui.danger)
     }
 }
 
@@ -203,10 +205,10 @@ fun SyncStatusChip(vm: AccountViewModel = viewModel()) {
     var open by rememberSaveable { mutableStateOf(false) }
     val (label, color) = when (val s = status) {
         com.gabi.gabnote.sync.SyncStatus.LocalOnly -> return
-        com.gabi.gabnote.sync.SyncStatus.Synced -> "✓ Sincronizado" to Color(0xFF2E7D32)
+        com.gabi.gabnote.sync.SyncStatus.Synced -> "✓ Sincronizado" to Ui.success
         is com.gabi.gabnote.sync.SyncStatus.Pending -> "⟳ Pendiente: ${s.count}" to Muted
         is com.gabi.gabnote.sync.SyncStatus.Offline -> "Sin conexión" to Muted
-        is com.gabi.gabnote.sync.SyncStatus.Error -> "⚠ Error" to Color(0xFFC62828)
+        is com.gabi.gabnote.sync.SyncStatus.Error -> "⚠ Error" to Ui.danger
     }
     TextButton(onClick = { open = true }) { Text(label, color = color, fontSize = 14.sp) }
     if (open) {
@@ -245,7 +247,7 @@ fun InitialUploadCard(vm: AccountViewModel = viewModel()) {
             .widthIn(max = 560.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

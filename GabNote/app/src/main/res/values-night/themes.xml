@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Etapa 34: con el sistema en oscuro, el primer cuadro ya es oscuro (tema "Igual que el sistema").
+         El padre sigue claro: el cuadro de texto nativo va sobre la hoja, que es blanca. -->
+    <style name="Theme.GabNote" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FF121317</item>
+    </style>
+</resources>

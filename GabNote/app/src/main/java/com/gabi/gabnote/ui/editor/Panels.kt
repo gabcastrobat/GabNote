@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -55,9 +57,9 @@ import com.gabi.gabnote.data.media.MediaFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Tile = Color(0xFFF1F3F7)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Tile: Color @Composable @ReadOnlyComposable get() = Ui.tile
 
 /** Miniaturas ya cargadas (stickers y etiquetas). */
 private val thumbCache = LruCache<String, Bitmap>(80)
@@ -90,7 +92,7 @@ internal fun SidePanelFrame(
             .width(width)
             .padding(top = 76.dp, bottom = 76.dp, start = if (atStart) 12.dp else 0.dp, end = if (atStart) 0.dp else 12.dp),
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
+        color = Ui.surface,
         shadowElevation = 8.dp,
     ) {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -250,7 +252,7 @@ private fun TagThumb(file: String) {
     val current = bitmap
     if (current == null) {
         // Marcador gris mientras carga o baja.
-        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFFEDEFF3)))
+        Box(Modifier.fillMaxSize().background(Ui.pane))
     } else {
         Image(current.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }

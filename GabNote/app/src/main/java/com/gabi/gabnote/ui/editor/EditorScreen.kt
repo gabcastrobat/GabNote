@@ -1,5 +1,6 @@
 package com.gabi.gabnote.ui.editor
 
+import com.gabi.gabnote.ui.theme.Ui
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -219,6 +220,9 @@ fun EditorScreen(
     // Atrás mientras se escribe en un cuadro: termina el cuadro (no sale del cuaderno).
     androidx.activity.compose.BackHandler(enabled = vm.textEditing) { canvasRef?.finishTextEdit() }
 
+    // Etapa 34: el escritorio alrededor de la hoja sigue al tema de la interfaz.
+    val darkUi = Ui.isDark
+
     // Etapa 32: el editor a la izquierda y, si hay, el material al lado a la derecha.
     SideBySide(vm.side, onChange = { vm.side.choosing = true }, modifier = modifier) {
         AndroidView(
@@ -271,6 +275,7 @@ fun EditorScreen(
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
                 canvas.darkPaper = vm.darkPaper
+                canvas.darkUi = darkUi
                 canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)
                 if (canvas.document !== vm.document) {
                     canvas.document = vm.document
@@ -385,7 +390,7 @@ fun EditorScreen(
             Pill(onClick = { panel = if (panel == SidePanel.RECORDINGS) SidePanel.NONE else SidePanel.RECORDINGS }) {
                 val rec = recording
                 if (rec == null) Text("🎙️", fontSize = 16.sp)
-                else Text("⏺ ${com.gabi.gabnote.audio.Recorder.format(rememberRecordingElapsed(rec))}", fontSize = 14.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                else Text("⏺ ${com.gabi.gabnote.audio.Recorder.format(rememberRecordingElapsed(rec))}", fontSize = 14.sp, color = Ui.danger, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.width(8.dp))
             PageIndicator(vm = vm, compact = compact)
@@ -429,7 +434,7 @@ fun EditorScreen(
         if (compact && panel != SidePanel.NONE) {
             androidx.compose.material3.ModalBottomSheet(
                 onDismissRequest = { panel = SidePanel.NONE },
-                containerColor = Color.White,
+                containerColor = Ui.surface,
             ) {
                 when (panel) {
                     SidePanel.STICKERS -> StickersPanel(
@@ -511,7 +516,7 @@ fun EditorScreen(
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
                     Text(
                         if (items.size == 1) "1 cosa seleccionada." else "${items.size} cosas seleccionadas.",
-                        color = Color(0xFF6B7180), fontSize = 13.sp,
+                        color = Ui.muted, fontSize = 13.sp,
                     )
                     // La de arriba primero, como en el panel.
                     for (layer in vm.layers.asReversed()) {
@@ -608,7 +613,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
                 Text(
                     text = if (compact) " ▾" else "  ·  ${custom?.name ?: vm.currentTemplate.label} ▾",
                     fontSize = 14.sp,
-                    color = Color(0xFF6B7180),
+                    color = Ui.muted,
                 )
             }
         }
@@ -667,7 +672,7 @@ private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, content: @C
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = Color.White,
+        color = Ui.surface,
         shadowElevation = 4.dp,
     ) {
         Box(

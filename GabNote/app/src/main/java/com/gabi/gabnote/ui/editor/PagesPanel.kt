@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,9 +64,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private val Accent = Color(0xFF3F51B5)
-private val Edge = Color(0xFFD9DCE4)
-private val Muted = Color(0xFF6B7180)
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val Edge: Color @Composable @ReadOnlyComposable get() = Ui.divider
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
 
 /**
  * Panel de hojas (Etapas 20a y 20b): todas las hojas en cuadrícula con miniatura y número; la
@@ -160,7 +162,7 @@ fun PagesPanel(
                         DropdownMenuItem(text = { Text("Insertar hoja después") }, onClick = { act { vm.insertPageAt(at + 1) } })
                         DropdownMenuItem(text = { Text("Duplicar") }, onClick = { act { vm.duplicatePage(page) } })
                         DropdownMenuItem(
-                            text = { Text("Borrar", color = Color(0xFFC62828)) },
+                            text = { Text("Borrar", color = Ui.danger) },
                             onClick = { act { vm.deletePage(page) } },
                         )
                     }
@@ -212,7 +214,7 @@ fun DeleteSnackbar(vm: EditorViewModel, modifier: Modifier = Modifier) {
     val pending = vm.pendingDelete ?: return
     Snackbar(
         modifier = modifier,
-        action = { TextButton(onClick = vm::undoDelete) { Text("Deshacer", color = Color(0xFFB8C4FF)) } },
+        action = { TextButton(onClick = vm::undoDelete) { Text("Deshacer", color = androidx.compose.material3.MaterialTheme.colorScheme.inversePrimary) } },
     ) { Text("Hoja ${pending.number} borrada") }
 }
 

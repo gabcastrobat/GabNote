@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.library
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,9 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.data.entity.FolderEntity
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Danger = Color(0xFFC62828)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Danger: Color @Composable @ReadOnlyComposable get() = Ui.danger
 
 /** Título de una sección de la biblioteca ("⭐ Favoritos", "Carpetas"...). */
 @Composable
@@ -139,7 +141,7 @@ internal fun FolderRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .combinedClickable(onClick = onOpen, onLongClick = { if (menu) open = true })
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,

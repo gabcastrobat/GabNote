@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         hideSystemBars()
+        // Etapa 34: fondo de la ventana con el tema elegido (sin destello blanco en oscuro).
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(com.gabi.gabnote.ui.theme.ThemeSettings.windowBackground(this)))
         setContent {
             GabNoteTheme {
                 // Navegación simple: la lista de cuadernos o un cuaderno abierto.

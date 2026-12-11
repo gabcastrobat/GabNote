@@ -33,7 +33,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **30b Trazos sincronizados con audio** — Al tocar un trazo, reproducir el audio desde el momento en que se escribió.
 - [x] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
 - [x] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.
-- [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
+- [x] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
 - [x] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura (la hoja oscura llegó en la 38).
 - [x] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
 - [x] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.

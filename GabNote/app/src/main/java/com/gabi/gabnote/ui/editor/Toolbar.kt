@@ -72,6 +72,10 @@ private val Divider: Color @Composable @ReadOnlyComposable get() = Ui.divider
 /** Tamaño mínimo de cada botón, para tocarlo fácil con el dedo o el lápiz. */
 private val ButtonSize = 48.dp
 
+/** Etapa 19 (arreglo): en la barra del celular los botones son más angostos, para que quepa todo. */
+private val LocalToolWidth = androidx.compose.runtime.compositionLocalOf { ButtonSize }
+private val CompactButtonWidth = 42.dp
+
 /**
  * Barra flotante solo con íconos (emojis), en cuatro grupos:
  * escritura · selección · inserción · utilidades, y al final las opciones de la herramienta
@@ -205,18 +209,20 @@ fun CompactToolbar(
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ) { androidx.compose.runtime.CompositionLocalProvider(LocalToolWidth provides CompactButtonWidth) {
             val penIcon = if (tool is Tool.Pen) ToolIcon.of(tool.type) else ToolIcon.PENS
             EmojiButton(penIcon, active = tool is Tool.Pen, onClick = { sheet = CompactSheet.PENS })
             EmojiButton(ToolIcon.ERASER, active = tool is Tool.Eraser, onClick = { vm.selectEraser() })
             ColorButton(vm)
-            QuickColors(vm, compact = true)
             if (hasOptions) EmojiButton(ToolIcon.TOOL_OPTIONS, onClick = { sheet = CompactSheet.OPTIONS })
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
             EmojiButton(ToolIcon.FINGER_MODE, active = vm.fingerMode, onClick = vm::toggleFingerMode)
             EmojiButton(ToolIcon.MORE, onClick = { sheet = CompactSheet.MORE })
-        }
+            // Etapa 19 (arreglo): en el celular los colores rápidos (Etapa 38) empujaban deshacer,
+            // modo dedo y 🧰 fuera de la pantalla. Van al final: se ven deslizando la barra.
+            QuickColors(vm, compact = true)
+        } }
     }
 
     val open = sheet ?: return
@@ -349,7 +355,7 @@ private fun ToolButton(
     label: String,
     active: Boolean = false,
     enabled: Boolean = true,
-    width: Dp = ButtonSize,
+    width: Dp = LocalToolWidth.current,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {

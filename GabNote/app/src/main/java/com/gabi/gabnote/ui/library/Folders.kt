@@ -58,10 +58,11 @@ internal fun SectionTitle(text: String) {
 
 /** Botón del orden: muestra el elegido y abre la lista. */
 @Composable
-internal fun SortButton(current: LibrarySort, onPick: (LibrarySort) -> Unit) {
+internal fun SortButton(current: LibrarySort, onPick: (LibrarySort) -> Unit, compact: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) { Text("↕ ${current.label}", color = Ink, fontSize = 14.sp) }
+        // Etapa 19: en el celular solo la flecha, para que el título "Cuadernos" no se corte.
+        TextButton(onClick = { open = true }) { Text(if (compact) "↕" else "↕ ${current.label}", color = Ink, fontSize = if (compact) 20.sp else 14.sp) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (s in LibrarySort.entries) {
                 DropdownMenuItem(

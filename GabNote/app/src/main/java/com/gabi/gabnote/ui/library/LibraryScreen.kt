@@ -201,7 +201,7 @@ fun LibraryScreen(
                 )
             }
             // Etapa 24: orden.
-            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort) }
+            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort, compact = compact) }
             // Etapa 16: cuenta para sincronizar.
             // Etapa 18: estado de la sincronización.
             if (!compact) Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }

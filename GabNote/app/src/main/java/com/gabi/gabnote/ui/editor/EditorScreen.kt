@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import java.io.File
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -403,6 +404,20 @@ fun EditorScreen(
             )
         }
 
+        // Etapa 19 (arreglo): en el celular las píldoras de abajo se encimaban (hojas, capas y
+        // grabaciones se agregaron después); ahí van todas en una sola fila (ver CompactBottomBar).
+        if (compact) {
+            CompactBottomBar(
+                vm = vm,
+                recording = recording,
+                onBack = onBack,
+                onPanel = { p ->
+                    if (p == SidePanel.PAGES && panel != SidePanel.PAGES) vm.refreshPages()
+                    panel = if (panel == p) SidePanel.NONE else p
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp),
+            )
+        } else {
         Pill(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -464,6 +479,7 @@ fun EditorScreen(
             onClick = { panel = if (panel == SidePanel.TAGS) SidePanel.NONE else SidePanel.TAGS },
         ) {
             Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp)
+        }
         }
 
         if (!(compact && panel == SidePanel.PAGES)) {
@@ -627,6 +643,42 @@ fun EditorScreen(
 
 private enum class SidePanel { NONE, STICKERS, TAGS, PAGES, LAYERS, RECORDINGS }
 
+/**
+ * Etapa 19 (arreglo): abajo en el celular, una sola fila que no se encima: ‹ (volver), 📑, 🗂️, 🎙️,
+ * la hoja y 🏷️. Si aun así no cabe (p. ej. con "＋ Hoja"), la fila se desliza.
+ */
+@Composable
+private fun CompactBottomBar(
+    vm: EditorViewModel,
+    recording: com.gabi.gabnote.audio.Recorder.Active?,
+    onBack: () -> Unit,
+    onPanel: (SidePanel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Pill(onClick = onBack, padding = 12.dp) { Text("‹", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+        Pill(onClick = { onPanel(SidePanel.PAGES) }, padding = 12.dp) { Text("📑", fontSize = 16.sp) }
+        Pill(onClick = { onPanel(SidePanel.LAYERS) }, padding = 12.dp) {
+            Text(
+                "🗂️" + (vm.activeLayerInfo?.takeIf { !it.isPrincipal }?.let { " ${it.name}" } ?: ""),
+                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 90.dp),
+            )
+        }
+        Pill(onClick = { onPanel(SidePanel.RECORDINGS) }, padding = 12.dp) {
+            if (recording == null) Text("🎙️", fontSize = 16.sp)
+            else Text("⏺ ${com.gabi.gabnote.audio.Recorder.format(rememberRecordingElapsed(recording))}", fontSize = 14.sp, color = Ui.danger, fontWeight = FontWeight.SemiBold)
+        }
+        PageIndicator(vm = vm, compact = true)
+        if (vm.continuous) Pill(onClick = vm::newPageAtEnd, padding = 12.dp) { Text("＋ Hoja", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        Pill(onClick = { onPanel(SidePanel.TAGS) }, padding = 12.dp) { Text("${ToolIcon.TAGS.emoji} ${vm.tags.size}", fontSize = 16.sp) }
+    }
+}
+
 /** Cuánto dura "Deshacer" después de borrar una hoja. */
 private const val DELETE_UNDO_MS = 5_000L
 
@@ -721,7 +773,7 @@ private fun PageIndicator(vm: EditorViewModel, modifier: Modifier = Modifier, co
 }
 
 @Composable
-private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, padding: androidx.compose.ui.unit.Dp = 16.dp, content: @Composable () -> Unit) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
@@ -731,7 +783,7 @@ private fun Pill(onClick: () -> Unit, modifier: Modifier = Modifier, content: @C
         Box(
             Modifier
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = padding, vertical = 10.dp),
         ) { content() }
     }
 }

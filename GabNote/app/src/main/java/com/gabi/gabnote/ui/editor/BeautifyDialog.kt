@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.tools.TextFonts
 
-private val Muted = Color(0xFF6B7180)
-private val Ink = Color(0xFF1F2330)
-private val Tile = Color(0xFFF1F3F7)
-private val Selected = Color(0xFFE3E7F6)
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Tile: Color @Composable @ReadOnlyComposable get() = Ui.tile
+private val Selected: Color @Composable @ReadOnlyComposable get() = Ui.selected
 
 /** Ventanas del flujo "Embellecer": aviso de descarga, progreso y elección entre 3 opciones. */
 @Composable

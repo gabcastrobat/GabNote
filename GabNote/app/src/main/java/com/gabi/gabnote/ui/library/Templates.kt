@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.library
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,9 +46,9 @@ import com.gabi.gabnote.data.media.TemplateFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
 
 /** Miniatura de una plantilla propia (Etapa 26), con la forma de la hoja. */
 @Composable
@@ -60,7 +62,7 @@ internal fun TemplateThumb(template: TemplateEntity, width: Dp = 64.dp, height: 
             .size(width = width, height = height)
             .clip(RoundedCornerShape(6.dp))
             .background(Color.White)
-            .border(if (selected) 2.5.dp else 1.dp, if (selected) Accent else Color(0xFFD3D7E0), RoundedCornerShape(6.dp)),
+            .border(if (selected) 2.5.dp else 1.dp, if (selected) Accent else Ui.divider, RoundedCornerShape(6.dp)),
         contentAlignment = Alignment.Center,
     ) {
         val img = image
@@ -144,7 +146,7 @@ fun TemplatesDialog(
             title = { Text("¿Borrar \"${t.name}\"?") },
             text = { Text("Las hojas que la usan quedan en blanco (lo escrito en ellas no se toca).") },
             confirmButton = {
-                TextButton(onClick = { onDelete(t.id); deleting = null }) { Text("Borrar", color = Color(0xFFC62828)) }
+                TextButton(onClick = { onDelete(t.id); deleting = null }) { Text("Borrar", color = Ui.danger) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )

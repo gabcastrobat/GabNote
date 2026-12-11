@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,8 +34,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Muted = Color(0xFF6B7180)
-private val Red = Color(0xFFC62828)
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Red: Color @Composable @ReadOnlyComposable get() = Ui.danger
 
 private enum class Range { ALL, CURRENT, CUSTOM }
 

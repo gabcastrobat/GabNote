@@ -48,7 +48,8 @@ object Backup {
     private const val MANIFEST = "manifest.json"
     private const val DB_ENTRY = "db/$DB_NAME"
     // "covers": portadas propias de los cuadernos (solo de este dispositivo, no van a la nube).
-    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "recordings", "page-thumbs", "covers")
+    // "summaries": resúmenes con IA de las grabaciones (Etapa 33; solo de este dispositivo).
+    private val FOLDERS = listOf("media", "tags", "pdf", "templates", "recordings", "page-thumbs", "covers", "summaries")
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
@@ -100,6 +101,7 @@ object Backup {
             val present = info.files.filter { (kind, name) -> fileFor(app, kind, name).exists() }
             val thumbs = File(app.cacheDir, "page-thumbs").listFiles()?.filter { it.isFile }.orEmpty()
             val covers = File(app.filesDir, "covers").listFiles()?.filter { it.isFile && it.name.endsWith(".webp") }.orEmpty()
+            val summaries = File(app.filesDir, "summaries").listFiles()?.filter { it.isFile && it.name.endsWith(".txt") }.orEmpty()
 
             val manifest = Manifest(
                 schemaVersion = info.version,
@@ -128,6 +130,7 @@ object Backup {
             for ((kind, name) in present) addFile(zip, folderOf(kind) + "/" + name, fileFor(app, kind, name))
             for (f in thumbs) addFile(zip, "page-thumbs/" + f.name, f)
             for (f in covers) addFile(zip, "covers/" + f.name, f)
+            for (f in summaries) addFile(zip, "summaries/" + f.name, f)
             zip.finish()
             zip.flush()
             return Made(manifest, counting.count)

@@ -177,8 +177,29 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         set(value) {
             if (committed.darkPaper == value) return
             committed.darkPaper = value
-            setBackgroundColor(if (value) Colors.DARK_DESK else LIGHT_DESK)
+            updateDesk()
         }
+
+    /**
+     * Etapa 34: con la interfaz oscura, el escritorio alrededor de la hoja también es oscuro.
+     * La hoja sigue blanca: oscurecerla es la "Hoja oscura", aparte.
+     */
+    var darkUi: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateDesk()
+        }
+
+    private fun updateDesk() {
+        setBackgroundColor(
+            when {
+                committed.darkPaper -> Colors.DARK_DESK
+                darkUi -> DARK_UI_DESK
+                else -> LIGHT_DESK
+            },
+        )
+    }
 
     /** Formato de la hoja actual (fondo). */
     var template: PageTemplate
@@ -2065,6 +2086,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private companion object {
         /** Gris de fuera de la hoja (al alejar) con la hoja clara. */
         const val LIGHT_DESK = 0xFFE4E6EC.toInt()
+
+        /** Fuera de la hoja con la interfaz oscura y la hoja blanca. */
+        const val DARK_UI_DESK = 0xFF2A2C33.toInt()
 
         const val MIN_ZOOM = 0.5f
         const val MAX_ZOOM = 4f

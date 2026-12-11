@@ -12,7 +12,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **16 Backend y subida** — Proyecto en Neon, inicio de sesión desde la app y subida de cambios.
 - [x] **17 Archivos** — Subida de fotos, stickers y PDF, descarga perezosa y limpieza segura.
 - [x] **18 Bajada y conflictos** — Bajar cambios de otros dispositivos y resolver conflictos.
-- [ ] **19 Versión para celular** *(en curso)* — Modo dedo, barra compacta y biblioteca de una columna para pantallas pequeñas.
+- [x] **19 Versión para celular** — Modo dedo, barra compacta y biblioteca de una columna para pantallas pequeñas (arreglos del celular el 2026-12-10).
 - [x] **20a Panel de hojas** — Panel lateral con miniaturas de todas las hojas del cuaderno para verlas y saltar entre ellas.
 - [x] **20b Acciones de hojas** — Agregar, duplicar, borrar y reordenar hojas desde el panel.
 
@@ -32,13 +32,13 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **30a Grabar audio** — Grabar audio desde el cuaderno y reproducirlo después.
 - [x] **30b Trazos sincronizados con audio** — Al tocar un trazo, reproducir el audio desde el momento en que se escribió.
 - [x] **31 Exportar PNG y compartir** — Exportar una hoja como imagen PNG y compartirla con otras apps.
-- [ ] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.
-- [ ] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
-- [ ] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura. *(La hoja oscura se adelantó en la 38; falta el tema oscuro de la interfaz.)*
-- [ ] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
+- [x] **32 Material al lado** — Ver un PDF u otra hoja en pantalla dividida mientras se escribe.
+- [x] **33 Resumen de audio con IA** — Generar un resumen escrito de una grabación de audio.
+- [x] **34 Modo oscuro** — Tema oscuro para la interfaz y opción de hoja oscura (la hoja oscura llegó en la 38).
+- [x] **35 Modo presentación** — Mostrar las hojas a pantalla completa, sin barras, para presentar.
 - [x] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.
 - [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
-- [ ] **38 Auditoría** — Congelamientos y gestos (zoom y desplazamiento), portadas propias, hoja oscura y 5 colores rápidos junto a las plumas.
+- [x] **38 Auditoría** — Congelamientos y gestos (zoom y desplazamiento), portadas propias, hoja oscura y 5 colores rápidos junto a las plumas.
 
 ## Detalle de cada etapa
 
@@ -171,16 +171,44 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Después: botón "Resumir" en cada grabación, el resumen se guarda junto a ella y lo puedo
   pegar en la hoja como cuadro de texto (Etapa 22).
 - La clave de la API va en ajustes, nunca en el código ni en el repo.
+- Elegida la opción A (Gemini Flash-Lite, pago por uso). Hecho: "✨ Resumir con IA" debajo de cada
+  grabación del panel 🎙️. ai/GeminiSummarizer.kt sube el .m4a con la Files API (resumable), espera
+  a que quede ACTIVE, pide el resumen con generateContent (modelo `gemini-3.5-flash-lite`) y borra el
+  archivo de Google. Resumen en texto simple: título, "Puntos clave:" y "Pendientes:" con viñetas "• ".
+- El resumen se guarda en filesDir/summaries/<uid de la grabación>.txt: solo en este dispositivo (no se
+  sincroniza), entra en el backup y se borra con la grabación. "📝 Resumen" lo abre con Pegar en la
+  hoja (cuadro de texto de la Etapa 22), Copiar y Rehacer.
+- Ajustes → Resumen con IA: pegar, guardar o borrar la clave (prefs "gabnote_secret", excluida de la
+  copia de Android en res/xml/data_extraction_rules.xml y del backup de GabNote).
+- Si la grabación solo está en la nube, primero se baja (WiFi) y hay que volver a tocar Resumir. Salir
+  del cuaderno a mitad de un resumen lo cancela.
 
 ### 34 — Modo oscuro
 - Ajuste: claro, oscuro o seguir al sistema. Aplica a biblioteca, barras y paneles.
 - Opción aparte "Hoja oscura": fondo de hoja oscuro y la tinta negra se ve blanca.
   Es solo de pantalla: lo guardado y el PDF exportado no cambian.
+- Hecho (la hoja oscura ya venía de la 38): Ajustes → Apariencia con Claro, Oscuro e "Igual que el
+  sistema" (de fábrica). Se guarda en este dispositivo (prefs "gabnote", clave ui_theme); no se
+  sincroniza. Los colores de la interfaz salen de ui/theme/Theme.kt (UiColors: LightUi y DarkUi, con
+  `Ui.ink`, `Ui.surface`…); ningún panel tiene colores fijos propios.
+- Queda claro a propósito: la hoja, las miniaturas de hojas y de plantillas, la muestra de trazo del
+  panel de grosor y la etiqueta de la portada (todo eso es papel).
+- Con la interfaz oscura y la hoja blanca, el escritorio alrededor de la hoja es gris oscuro.
+- uiMode va en configChanges: al cambiar el sistema a oscuro, el tema cambia sin recrear la actividad.
+  El primer cuadro sale oscuro con el sistema en oscuro (values-night) o con "Oscuro" elegido.
 
 ### 35 — Modo presentación
 - Botón que oculta barras y paneles y deja solo la hoja, el láser y pasar hoja.
 - Si detecta que estoy proyectando la pantalla (DisplayManager), ofrece activarlo.
 - Salgo con un toque en una esquina o con el botón atrás.
+- Hecho: botón 📽️ en la barra (en el celular, dentro de 🧰). Al entrar se cierran los paneles, se
+  esconden las barras, las píldoras de abajo, la regla, la lupa y el material al lado (sigue abierto al
+  salir); la hoja vuelve al zoom de ajuste, la herramienta pasa a láser y la pantalla no se apaga.
+  Pasar de hoja: deslizar con un dedo, como siempre. Al salir vuelve la herramienta de antes.
+- Salida: esquina de arriba a la derecha (muestra "✕ Salir" 3 s y luego queda invisible pero activa)
+  o Atrás. No se guarda: al reabrir el cuaderno se está editando.
+- Pantalla externa: si aparece una pantalla que no es la de la tablet (DisplayManager, sin las
+  privadas), pregunta una vez por pantalla si activar el modo presentación.
 
 ### 36 — Arreglos de la revisión (pedido de Gabi tras la etapa 32)
 - Grosor: los mm se pasan a la hoja con una escala fija del equipo (el lado largo de la

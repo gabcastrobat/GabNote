@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,10 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gabi.gabnote.canvas.LayerInfo
 
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
-private val Tile = Color(0xFFF1F3F7)
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val Tile: Color @Composable @ReadOnlyComposable get() = Ui.tile
 
 /**
  * Panel de capas de la hoja (Etapa 29a): la de arriba primero. Tocar una la hace activa (ahí se
@@ -99,7 +101,7 @@ fun LayersPanel(vm: EditorViewModel, onClose: () -> Unit, modifier: Modifier = M
                 )
             },
             confirmButton = {
-                TextButton(onClick = { vm.deleteLayer(layer); deleting = null }) { Text("Borrar", color = Color(0xFFC62828)) }
+                TextButton(onClick = { vm.deleteLayer(layer); deleting = null }) { Text("Borrar", color = Ui.danger) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
@@ -124,7 +126,7 @@ private fun LayerRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (active) Color(0xFFE6E9F7) else Tile)
+            .background(if (active) Ui.selected else Tile)
             .border(2.dp, if (active) Accent else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(onClick = onSelect)
             .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -148,7 +150,7 @@ private fun LayerRow(
                 if (canUp) DropdownMenuItem(text = { Text("⬆️ Subir") }, onClick = { menu = false; onMove(true) })
                 if (canDown) DropdownMenuItem(text = { Text("⬇️ Bajar") }, onClick = { menu = false; onMove(false) })
                 if (!layer.isPrincipal) {
-                    DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { menu = false; onDelete() })
+                    DropdownMenuItem(text = { Text("Borrar", color = Ui.danger) }, onClick = { menu = false; onDelete() })
                 }
             }
         }

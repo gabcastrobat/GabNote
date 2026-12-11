@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Etapa 33: la clave de Gemini (gabnote_secret.xml) no va a la copia de Android en la nube
+     ni al pasar a un teléfono nuevo. Todo lo demás se copia como antes. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="gabnote_secret.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="gabnote_secret.xml" />
+    </device-transfer>
+</data-extraction-rules>

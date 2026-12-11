@@ -1,5 +1,11 @@
 package com.gabi.gabnote.ui.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import com.gabi.gabnote.ui.theme.ThemeSettings
+import com.gabi.gabnote.ui.theme.ThemeMode
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.app.Application
 import android.content.Intent
 import android.content.SharedPreferences
@@ -56,11 +62,11 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private val Background = Color(0xFFF4F5F8)
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
-private val Danger = Color(0xFFC62828)
+private val Background: Color @Composable @ReadOnlyComposable get() = Ui.background
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val Danger: Color @Composable @ReadOnlyComposable get() = Ui.danger
 
 class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -279,6 +285,10 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             }
             Text("⚙️ Ajustes", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ink)
 
+            Card { Appearance() }
+
+            Card { AiKey() }
+
             Card {
                 Text("Backup", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                 Text(
@@ -381,15 +391,91 @@ private fun BusyDialog(text: String) {
     )
 }
 
+/** Etapa 34: tema de la interfaz. La hoja oscura es aparte (🌙 en la barra del cuaderno). */
+@Composable
+private fun ColumnScope.Appearance() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val current = ThemeSettings.mode(context)
+    Text("Apariencia", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+    Text(
+        "Colores de la biblioteca, las barras y los paneles. La hoja no cambia: para verla oscura usa 🌙 en la barra del cuaderno.",
+        color = Muted, fontSize = 14.sp,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ThemeMode.entries.forEach { mode ->
+            val selected = mode == current
+            Text(
+                mode.label,
+                color = if (selected) Accent else Ink,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (selected) Ui.selected else androidx.compose.ui.graphics.Color.Transparent)
+                    .border(1.5.dp, if (selected) Accent else Ui.line, RoundedCornerShape(10.dp))
+                    .clickable { ThemeSettings.set(context, mode) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
+}
+
+/**
+ * Etapa 33: clave de la API de Gemini para "✨ Resumir con IA" en las grabaciones. Se guarda solo en
+ * este dispositivo; no entra en el backup ni en la copia de Android, y nunca va al repo.
+ */
+@Composable
+private fun ColumnScope.AiKey() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var saved by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.gabi.gabnote.ai.AiSettings.apiKey(context)) }
+    var draft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    Text("Resumen con IA", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+    Text(
+        "En el panel 🎙️ de un cuaderno, \"✨ Resumir con IA\" manda la grabación a Gemini (Google) y guarda el resumen junto a ella. " +
+            "Necesita internet y tu clave de la API de Gemini (se saca gratis en aistudio.google.com → Get API key). " +
+            "Con la cuota gratis, Google puede usar el audio para mejorar sus productos; con la facturación activada, no.",
+        color = Muted, fontSize = 14.sp,
+    )
+    val current = saved
+    Text(
+        if (current == null) "Clave: no hay." else "Clave guardada: …${current.takeLast(4)}",
+        color = Ink, fontSize = 15.sp,
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it.trim() },
+        label = { Text(if (current == null) "Pegar la clave" else "Pegar una clave nueva") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = {
+                com.gabi.gabnote.ai.AiSettings.setApiKey(context, draft)
+                saved = com.gabi.gabnote.ai.AiSettings.apiKey(context)
+                draft = ""
+            },
+            enabled = draft.isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+        ) { Text("Guardar clave") }
+        if (current != null) TextButton(onClick = {
+            com.gabi.gabnote.ai.AiSettings.setApiKey(context, null)
+            saved = null
+        }) { Text("Borrar clave", color = Danger) }
+    }
+    Text("Modelo: ${com.gabi.gabnote.ai.GeminiSummarizer.MODEL}. Cada hora de audio cuesta unos centavos de dólar.", color = Muted, fontSize = 12.sp)
 }

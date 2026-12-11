@@ -10,18 +10,20 @@
     <application
         android:name=".GabNoteApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.GabNote">
 
-        <!-- configChanges: al girar la tablet no se recrea la actividad; el lienzo solo cambia de tamaño. -->
+        <!-- configChanges: al girar la tablet no se recrea la actividad; el lienzo solo cambia de tamaño.
+             uiMode (etapa 34): al pasar el sistema a oscuro, Compose cambia de tema sin recrearla. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="fullUser"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

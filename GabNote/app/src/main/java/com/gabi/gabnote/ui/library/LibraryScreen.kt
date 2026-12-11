@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.library
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -64,10 +66,10 @@ import com.gabi.gabnote.ui.account.SyncStatusChip
 import java.text.DateFormat
 import java.util.Date
 
-private val Background = Color(0xFFF4F5F8)
-private val Ink = Color(0xFF1F2330)
-private val Muted = Color(0xFF6B7180)
-private val Accent = Color(0xFF3F51B5)
+private val Background: Color @Composable @ReadOnlyComposable get() = Ui.background
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.muted
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
 
 /** Lo que se puede hacer con un cuaderno desde la biblioteca. */
 private class NotebookActions(
@@ -199,7 +201,7 @@ fun LibraryScreen(
                 )
             }
             // Etapa 24: orden.
-            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort) }
+            Box(Modifier.padding(top = 20.dp)) { SortButton(vm.sort, vm::chooseSort, compact = compact) }
             // Etapa 16: cuenta para sincronizar.
             // Etapa 18: estado de la sincronización.
             if (!compact) Box(Modifier.padding(top = 20.dp)) { SyncStatusChip() }
@@ -332,7 +334,7 @@ fun LibraryScreen(
                 TextButton(onClick = {
                     vm.delete(notebook.id)
                     deleting = null
-                }) { Text("Borrar", color = Color(0xFFC62828)) }
+                }) { Text("Borrar", color = Ui.danger) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
@@ -404,7 +406,7 @@ private fun NewFolderCard(onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(0.75f)
                 .clip(RoundedCornerShape(14.dp))
-                .border(2.dp, Color(0xFFC5CAD6), RoundedCornerShape(14.dp))
+                .border(2.dp, Ui.line, RoundedCornerShape(14.dp))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -433,7 +435,7 @@ private fun NotebookMenu(open: Boolean, favorite: Boolean, actions: NotebookActi
         actions.removeCover?.let { remove ->
             DropdownMenuItem(text = { Text("🎨 Volver a la portada de color") }, onClick = { onDismiss(); remove() })
         }
-        DropdownMenuItem(text = { Text("Borrar", color = Color(0xFFC62828)) }, onClick = { onDismiss(); actions.delete() })
+        DropdownMenuItem(text = { Text("Borrar", color = Ui.danger) }, onClick = { onDismiss(); actions.delete() })
     }
 }
 
@@ -445,7 +447,7 @@ private fun NewNotebookCard(onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(0.75f)
                 .clip(RoundedCornerShape(14.dp))
-                .border(2.dp, Color(0xFFC5CAD6), RoundedCornerShape(14.dp))
+                .border(2.dp, Ui.line, RoundedCornerShape(14.dp))
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -469,7 +471,7 @@ private fun OpenPdfCard(busy: Boolean, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(0.75f)
                 .clip(RoundedCornerShape(14.dp))
-                .border(2.dp, Color(0xFFC5CAD6), RoundedCornerShape(14.dp))
+                .border(2.dp, Ui.line, RoundedCornerShape(14.dp))
                 .clickable(enabled = !busy, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -531,7 +533,7 @@ private fun NotebookCard(notebook: NotebookSummary, actions: NotebookActions) {
             ) {
                 Text(
                     if (notebook.isPdf) "📄 ${notebook.title}" else notebook.title,
-                    color = Ink,
+                    color = com.gabi.gabnote.ui.theme.LightUi.ink, // la etiqueta es parte de la portada: siempre clara
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -601,8 +603,8 @@ private fun CreateDialog(
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (continuous == value) Color(0xFFE6E9F7) else Color.Transparent)
-                                .border(1.5.dp, if (continuous == value) Accent else Color(0xFFC5CAD6), RoundedCornerShape(10.dp))
+                                .background(if (continuous == value) Ui.selected else Color.Transparent)
+                                .border(1.5.dp, if (continuous == value) Accent else Ui.line, RoundedCornerShape(10.dp))
                                 .clickable { continuous = value }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) { Text(label, fontSize = 14.sp, color = Ink) }
@@ -641,7 +643,7 @@ private fun CreateDialog(
                                 Modifier
                                     .size(width = 64.dp, height = 84.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .border(1.5.dp, Color(0xFFC5CAD6), RoundedCornerShape(6.dp)),
+                                    .border(1.5.dp, Ui.line, RoundedCornerShape(6.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (importing) CircularProgressIndicator(color = Accent, modifier = Modifier.size(24.dp))
@@ -674,7 +676,7 @@ private fun TemplateOption(template: PageTemplate, selected: Boolean, onClick: (
                 .background(Color.White)
                 .border(
                     width = if (selected) 2.5.dp else 1.dp,
-                    color = if (selected) Accent else Color(0xFFD3D7E0),
+                    color = if (selected) Accent else Ui.divider,
                     shape = RoundedCornerShape(6.dp),
                 ),
         ) { drawTemplatePreview(template) }
@@ -766,7 +768,7 @@ private fun CompactAction(text: String, modifier: Modifier = Modifier, onClick: 
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .border(1.5.dp, Color(0xFFC5CAD6), RoundedCornerShape(12.dp))
+            .border(1.5.dp, Ui.line, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,
@@ -785,7 +787,7 @@ private fun NotebookRow(notebook: NotebookSummary, actions: NotebookActions) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -948,7 +950,7 @@ private fun HandwritingHeader(state: HandwritingSearchState) {
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
+                    .background(Ui.surface)
                     .padding(14.dp),
             ) {
                 Text(
@@ -956,7 +958,7 @@ private fun HandwritingHeader(state: HandwritingSearchState) {
                         "(se descarga una sola vez; después funciona sin internet).",
                     color = Ink, fontSize = 14.sp,
                 )
-                state.error?.let { Text(it, color = Color(0xFFC62828), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                state.error?.let { Text(it, color = Ui.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
                 TextButton(onClick = state.onDownload, enabled = !state.downloading) {
                     Text(if (state.downloading) "Descargando…" else "Descargar el español", color = Accent)
                 }
@@ -982,7 +984,7 @@ private fun PageResultRow(row: com.gabi.gabnote.data.dao.PageSearchRow, onOpen: 
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .clickable(onClick = onOpen)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -991,8 +993,8 @@ private fun PageResultRow(row: com.gabi.gabnote.data.dao.PageSearchRow, onOpen: 
             Modifier
                 .size(width = 48.dp, height = 66.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFFEEF0F5))
-                .border(1.dp, Color(0xFFD3D7E0), RoundedCornerShape(4.dp)),
+                .background(Ui.pane)
+                .border(1.dp, Ui.divider, RoundedCornerShape(4.dp)),
         ) {
             thumb?.let {
                 androidx.compose.foundation.Image(
@@ -1007,19 +1009,19 @@ private fun PageResultRow(row: com.gabi.gabnote.data.dao.PageSearchRow, onOpen: 
                 "${row.notebookTitle} · Hoja ${row.pageNumber}",
                 color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(snippetText(row.snippet), color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(snippetText(row.snippet, Ink), color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Text("›", fontSize = 22.sp, color = Muted)
     }
 }
 
 /** "…la «corriente» eléctrica…" → con lo encontrado en negrita y sin las comillas. */
-private fun snippetText(snippet: String): androidx.compose.ui.text.AnnotatedString =
+private fun snippetText(snippet: String, boldColor: Color): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         var bold = false
         for (ch in snippet.replace('\n', ' ')) {
             when (ch) {
-                '«' -> { pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = Ink)); bold = true }
+                '«' -> { pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)); bold = true }
                 '»' -> if (bold) { pop(); bold = false }
                 else -> append(ch)
             }
@@ -1045,7 +1047,7 @@ private fun TagResultRow(row: com.gabi.gabnote.data.dao.TagSearchRow, onOpen: ()
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White)
+            .background(Ui.surface)
             .clickable(onClick = onOpen)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1054,7 +1056,7 @@ private fun TagResultRow(row: com.gabi.gabnote.data.dao.TagSearchRow, onOpen: ()
             Modifier
                 .size(width = 64.dp, height = 48.dp)
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFFEEF0F5)),
+                .background(Ui.pane),
             contentAlignment = Alignment.Center,
         ) {
             val image = thumb

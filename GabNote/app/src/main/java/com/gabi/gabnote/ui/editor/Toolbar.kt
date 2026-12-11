@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,14 +63,18 @@ import com.gabi.gabnote.tools.ToolIcon
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val Accent = Color(0xFF3F51B5)
-private val ActiveBg = Color(0xFFDDE3FA)
-private val Ink = Color(0xFF1A1A1A)
-private val Muted = Color(0xFF8A8F9C)
-private val Divider = Color(0xFFD9DCE4)
+private val Accent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val ActiveBg: Color @Composable @ReadOnlyComposable get() = Ui.active
+private val Ink: Color @Composable @ReadOnlyComposable get() = Ui.ink
+private val Muted: Color @Composable @ReadOnlyComposable get() = Ui.faint
+private val Divider: Color @Composable @ReadOnlyComposable get() = Ui.divider
 
 /** Tamaño mínimo de cada botón, para tocarlo fácil con el dedo o el lápiz. */
 private val ButtonSize = 48.dp
+
+/** Etapa 19 (arreglo): en la barra del celular los botones son más angostos, para que quepa todo. */
+private val LocalToolWidth = androidx.compose.runtime.compositionLocalOf { ButtonSize }
+private val CompactButtonWidth = 42.dp
 
 /**
  * Barra flotante solo con íconos (emojis), en cuatro grupos:
@@ -96,7 +102,7 @@ fun Toolbar(
     Surface(
         modifier = modifier.padding(horizontal = 12.dp),
         shape = RoundedCornerShape(26.dp),
-        color = Color.White,
+        color = Ui.surface,
         shadowElevation = 6.dp,
     ) {
         Row(
@@ -139,6 +145,8 @@ fun Toolbar(
             EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = vm::toggleRuler)
             EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = vm::toggleMagnifier)
             EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser() })
+            // Etapa 35: solo la hoja, el láser y pasar de hoja.
+            EmojiButton(ToolIcon.PRESENT, onClick = vm::startPresenting)
             EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = onExportPdf)
             // Etapa 32: material al lado (tocarlo con el panel abierto lo cierra).
             EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = onOpenSide)
@@ -193,7 +201,7 @@ fun CompactToolbar(
     Surface(
         modifier = modifier.padding(horizontal = 8.dp),
         shape = RoundedCornerShape(26.dp),
-        color = Color.White,
+        color = Ui.surface,
         shadowElevation = 6.dp,
     ) {
         Row(
@@ -201,23 +209,25 @@ fun CompactToolbar(
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-        ) {
+        ) { androidx.compose.runtime.CompositionLocalProvider(LocalToolWidth provides CompactButtonWidth) {
             val penIcon = if (tool is Tool.Pen) ToolIcon.of(tool.type) else ToolIcon.PENS
             EmojiButton(penIcon, active = tool is Tool.Pen, onClick = { sheet = CompactSheet.PENS })
             EmojiButton(ToolIcon.ERASER, active = tool is Tool.Eraser, onClick = { vm.selectEraser() })
             ColorButton(vm)
-            QuickColors(vm, compact = true)
             if (hasOptions) EmojiButton(ToolIcon.TOOL_OPTIONS, onClick = { sheet = CompactSheet.OPTIONS })
             EmojiButton(ToolIcon.UNDO, enabled = doc?.canUndo == true, onClick = { vm.undo() })
             EmojiButton(ToolIcon.REDO, enabled = doc?.canRedo == true, onClick = { vm.redo() })
             EmojiButton(ToolIcon.FINGER_MODE, active = vm.fingerMode, onClick = vm::toggleFingerMode)
             EmojiButton(ToolIcon.MORE, onClick = { sheet = CompactSheet.MORE })
-        }
+            // Etapa 19 (arreglo): en el celular los colores rápidos (Etapa 38) empujaban deshacer,
+            // modo dedo y 🧰 fuera de la pantalla. Van al final: se ven deslizando la barra.
+            QuickColors(vm, compact = true)
+        } }
     }
 
     val open = sheet ?: return
     val close = { sheet = null }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = close, containerColor = Color.White) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = close, containerColor = Ui.surface) {
         androidx.compose.foundation.layout.FlowRow(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -253,6 +263,7 @@ fun CompactToolbar(
                     EmojiButton(ToolIcon.RULER, active = vm.rulerVisible, onClick = { vm.toggleRuler(); close() })
                     EmojiButton(ToolIcon.MAGNIFIER, active = vm.magnifierZoom > 0f, onClick = { vm.toggleMagnifier(); close() })
                     EmojiButton(ToolIcon.LASER, active = tool is Tool.Laser, onClick = { vm.selectLaser(); close() })
+                    EmojiButton(ToolIcon.PRESENT, onClick = { close(); vm.startPresenting() })
                     EmojiButton(ToolIcon.PDF, enabled = vm.exportProgress == null, onClick = { close(); onExportPdf() })
                     EmojiButton(ToolIcon.SIDE, active = vm.side.source != null, onClick = { close(); onOpenSide() })
                     EmojiButton(ToolIcon.DARK_PAPER, active = vm.darkPaper, onClick = { vm.toggleDarkPaper(); close() })
@@ -344,7 +355,7 @@ private fun ToolButton(
     label: String,
     active: Boolean = false,
     enabled: Boolean = true,
-    width: Dp = ButtonSize,
+    width: Dp = LocalToolWidth.current,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -418,7 +429,7 @@ private fun ColorButton(vm: EditorViewModel) {
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                Surface(shape = RoundedCornerShape(18.dp), color = Color.White, shadowElevation = 8.dp) {
+                Surface(shape = RoundedCornerShape(18.dp), color = Ui.surface, shadowElevation = 8.dp) {
                     ColorPicker(
                         current = vm.inkColor,
                         recent = vm.recentColors,
@@ -475,7 +486,7 @@ private fun QuickColors(vm: EditorViewModel, compact: Boolean = false) {
                         .padding(if (selected) 4.dp else 0.dp)
                         .clip(CircleShape)
                         .background(Color(shown))
-                        .border(1.dp, Color(0x22000000), CircleShape),
+                        .border(1.dp, Ui.swatchEdge, CircleShape),
                 )
             }
         }
@@ -543,7 +554,7 @@ private fun ThicknessButton(vm: EditorViewModel, pen: Tool.Pen) {
                 onDismissRequest = { open = false },
                 properties = PopupProperties(focusable = true),
             ) {
-                Surface(shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 10.dp) {
+                Surface(shape = RoundedCornerShape(22.dp), color = Ui.surface, shadowElevation = 10.dp) {
                     ThicknessPanel(
                         pen = pen.type,
                         mm = pen.mm,
@@ -584,7 +595,7 @@ private fun ColorSwatch(color: Int, label: String, selected: Boolean, onClick: (
                 .size(26.dp)
                 .clip(CircleShape)
                 .background(Color(color))
-                .border(1.dp, Color(0x33000000), CircleShape),
+                .border(1.dp, Ui.swatchEdge, CircleShape),
         )
     }
 }

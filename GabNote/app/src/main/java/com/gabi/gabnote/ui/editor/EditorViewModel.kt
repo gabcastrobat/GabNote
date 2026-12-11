@@ -147,8 +147,71 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val file = repository.deleteRecording(rec.id) ?: return@launch
-            withContext(Dispatchers.IO) { com.gabi.gabnote.data.media.RecordingFiles.file(app, file).delete() }
+            withContext(Dispatchers.IO) {
+                com.gabi.gabnote.data.media.RecordingFiles.file(app, file).delete()
+                com.gabi.gabnote.ai.RecordingSummaries.delete(app, rec.uid)
+            }
+            summaries = summaries - rec.uid
             message = "Grabación borrada"
+        }
+    }
+
+    // ---- Resumen con IA (Etapa 33) ---------------------------------------------------------------
+
+    /** Resúmenes guardados de las grabaciones del cuaderno (uid de la grabación → texto). */
+    var summaries by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** La grabación que se está resumiendo (una a la vez) y en qué paso va. */
+    var summarizingUid by mutableStateOf<String?>(null)
+        private set
+    var summaryStage by mutableStateOf("")
+        private set
+
+    private val summarizer by lazy { com.gabi.gabnote.ai.GeminiSummarizer() }
+
+    private fun loadSummaries(list: List<com.gabi.gabnote.data.entity.RecordingEntity>) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            summaries = withContext(Dispatchers.IO) {
+                list.mapNotNull { rec -> com.gabi.gabnote.ai.RecordingSummaries.read(app, rec.uid)?.let { rec.uid to it } }.toMap()
+            }
+        }
+    }
+
+    /** ✨ Resumir: manda la grabación a Gemini y guarda el resumen junto a ella. */
+    fun summarize(rec: com.gabi.gabnote.data.entity.RecordingEntity) {
+        if (summarizingUid != null) return
+        val app = getApplication<Application>()
+        val key = com.gabi.gabnote.ai.AiSettings.apiKey(app)
+        if (key == null) {
+            message = "Primero pon tu clave de Gemini en Ajustes › Resumen con IA"
+            return
+        }
+        val file = com.gabi.gabnote.data.media.RecordingFiles.file(app, rec.file)
+        if (!file.exists()) {
+            com.gabi.gabnote.sync.FileFetcher.need(app, com.gabi.gabnote.sync.FileKind.RECORDINGS, rec.file)
+            message = "La grabación está en la nube: se está bajando (necesita WiFi). Toca Resumir cuando termine."
+            return
+        }
+        summarizingUid = rec.uid
+        summaryStage = ""
+        viewModelScope.launch {
+            try {
+                val text = summarizer.summarize(key, file) { summaryStage = it }
+                withContext(Dispatchers.IO) { com.gabi.gabnote.ai.RecordingSummaries.write(app, rec.uid, text) }
+                summaries = summaries + (rec.uid to text)
+            } catch (e: com.gabi.gabnote.ai.GeminiSummarizer.Failure) {
+                message = e.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("GabNoteAI", "Resumen fallido", e)
+                message = "No se pudo resumir: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                summarizingUid = null
+                summaryStage = ""
+            }
         }
     }
 
@@ -698,6 +761,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         leaveNotebook()
+        stopPresenting()
         openJob?.cancel()
         loadJob?.cancel()
         notebookId = id
@@ -745,7 +809,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         tagsJob = viewModelScope.launch { repository.observeTags(id).collect { tags = it } }
         // Etapa 30a.
         recordingsJob?.cancel()
-        recordingsJob = viewModelScope.launch { repository.observeRecordings(id).collect { recordings = it } }
+        recordingsJob = viewModelScope.launch {
+            repository.observeRecordings(id).collect {
+                recordings = it
+                loadSummaries(it)
+            }
+        }
     }
 
     fun close() {
@@ -1557,6 +1626,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleDarkPaper() {
         darkPaper = !darkPaper
         prefs.edit().putBoolean("dark_paper", darkPaper).apply()
+    }
+
+    /**
+     * Etapa 35: modo presentación. Solo quedan la hoja, el láser y pasar de hoja; al salir vuelve
+     * la herramienta de antes. No se guarda: al reabrir el cuaderno se está editando.
+     */
+    var presenting by mutableStateOf(false)
+        private set
+    private var toolBeforePresenting: Tool? = null
+
+    fun startPresenting() {
+        if (presenting) return
+        toolBeforePresenting = tool
+        selectLaser()
+        presenting = true
+    }
+
+    fun stopPresenting() {
+        if (!presenting) return
+        presenting = false
+        toolBeforePresenting?.let { tool = it }
+        toolBeforePresenting = null
     }
 
     fun selectHighlighter() = selectPen(PenType.HIGHLIGHTER)

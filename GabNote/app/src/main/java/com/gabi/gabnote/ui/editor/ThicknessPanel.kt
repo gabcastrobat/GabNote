@@ -1,5 +1,7 @@
 package com.gabi.gabnote.ui.editor
 
+import androidx.compose.runtime.ReadOnlyComposable
+import com.gabi.gabnote.ui.theme.Ui
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -70,12 +72,13 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
-private val PanelAccent = Color(0xFF3F51B5)
-private val PanelTint = Color(0xFFEEF1FC)
+private val PanelAccent: Color @Composable @ReadOnlyComposable get() = Ui.accent
+private val PanelTint: Color @Composable @ReadOnlyComposable get() = Ui.tint
+// La muestra del trazo es papel: queda clara también en el tema oscuro.
 private val PanelPaper = Color(0xFFFBFBF8)
 private val PanelLine = Color(0xFFE3E7F2)
-private val PanelMuted = Color(0xFF8A8F9C)
-private val PanelInk = Color(0xFF1A1A1A)
+private val PanelMuted: Color @Composable @ReadOnlyComposable get() = Ui.faint
+private val PanelInk: Color @Composable @ReadOnlyComposable get() = Ui.ink
 
 /** Píxeles por mm de la pantalla (DisplayMetrics.xdpi), igual que el lienzo. */
 @Composable
@@ -102,7 +105,7 @@ fun ThicknessPanel(
     Column(
         Modifier
             .width(420.dp)
-            .background(Brush.verticalGradient(listOf(PanelTint, Color.White)))
+            .background(Brush.verticalGradient(listOf(PanelTint, Ui.surface)))
             .padding(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,21 +205,25 @@ private fun wavyStroke(
  */
 @Composable
 private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange: (Float) -> Unit) {
+    val sliderAccent = Ui.accent
+    val sliderMuted = Ui.faint
+    val sliderTrack = Ui.divider
+    val sliderOnAccent = if (Ui.isDark) Color(0xFF151A3D) else Color.White
     val change by rememberUpdatedState(onChange)
     var dragging by remember { mutableStateOf(false) }
     var fingerX by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val pad = with(density) { 22.dp.toPx() }
-    val labelPaint = remember {
+    val labelPaint = remember(sliderMuted) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            color = PanelMuted.toArgb()
+            color = sliderMuted.toArgb()
         }
     }
-    val bubblePaint = remember {
+    val bubblePaint = remember(sliderOnAccent) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            color = android.graphics.Color.WHITE
+            color = sliderOnAccent.toArgb()
             typeface = Typeface.DEFAULT_BOLD
         }
     }
@@ -264,7 +271,7 @@ private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange
         // Fondo de la pista.
         val bgH = 22.dp.toPx()
         drawRoundRect(
-            PanelLine.copy(alpha = 0.55f),
+            sliderTrack.copy(alpha = 0.55f),
             topLeft = Offset(x0 - bgH / 2, cy - bgH / 2),
             size = Size(x1 - x0 + bgH, bgH),
             cornerRadius = CornerRadius(bgH / 2),
@@ -277,10 +284,10 @@ private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange
             lineTo(x0, cy + minH / 2)
             close()
         }
-        drawPath(wedge, PanelMuted.copy(alpha = 0.45f))
+        drawPath(wedge, sliderMuted.copy(alpha = 0.45f))
         clipPath(wedge) {
             drawRect(
-                Brush.horizontalGradient(listOf(PanelAccent.copy(alpha = 0.55f), PanelAccent), startX = x0, endX = x1),
+                Brush.horizontalGradient(listOf(sliderAccent.copy(alpha = 0.55f), sliderAccent), startX = x0, endX = x1),
                 topLeft = Offset(x0, cy - maxH),
                 size = Size(thumbX - x0, maxH * 2),
             )
@@ -293,7 +300,7 @@ private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange
             val x = x0 + (x1 - x0) * (v - PenWidth.MIN_MM) / range
             val major = i % 5 == 0 || i == 1
             drawCircle(
-                if (v <= mm + 0.001f) PanelAccent else PanelMuted.copy(alpha = 0.6f),
+                if (v <= mm + 0.001f) sliderAccent else sliderMuted.copy(alpha = 0.6f),
                 radius = if (major) 2.2.dp.toPx() else 1.2.dp.toPx(),
                 center = Offset(x, cy + 18.dp.toPx()),
             )
@@ -308,7 +315,7 @@ private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange
         val r = (if (dragging) 20.dp else 17.dp).toPx()
         drawCircle(Color(0x33000000), radius = r + 1.5.dp.toPx(), center = Offset(thumbX, cy + 1.5.dp.toPx()))
         drawCircle(Color.White, radius = r, center = Offset(thumbX, cy))
-        drawCircle(PanelAccent, radius = r, center = Offset(thumbX, cy), style = DrawStroke(2.5.dp.toPx()))
+        drawCircle(sliderAccent, radius = r, center = Offset(thumbX, cy), style = DrawStroke(2.5.dp.toPx()))
         drawCircle(inkColor, radius = PenWidth.screenPx(mm, pxPerMm) / 2, center = Offset(thumbX, cy))
 
         // Al arrastrar: globito con el valor encima del dedo.
@@ -319,14 +326,14 @@ private fun ThicknessSlider(mm: Float, inkColor: Color, pxPerMm: Float, onChange
             val bh = 28.dp.toPx()
             val left = (thumbX - bw / 2).coerceIn(0f, size.width - bw)
             val top = cy - r - bh - 8.dp.toPx()
-            drawRoundRect(PanelAccent, Offset(left, top), Size(bw, bh), CornerRadius(bh / 2))
+            drawRoundRect(sliderAccent, Offset(left, top), Size(bw, bh), CornerRadius(bh / 2))
             val tip = Path().apply {
                 moveTo(thumbX - 6.dp.toPx(), top + bh - 1f)
                 lineTo(thumbX + 6.dp.toPx(), top + bh - 1f)
                 lineTo(thumbX, top + bh + 6.dp.toPx())
                 close()
             }
-            drawPath(tip, PanelAccent)
+            drawPath(tip, sliderAccent)
             drawIntoCanvas {
                 it.nativeCanvas.drawText(
                     text, left + bw / 2,
@@ -365,8 +372,8 @@ private fun QuickSlots(
                     .weight(1f)
                     .height(64.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (active) PanelTint else Color.White)
-                    .border(2.dp, if (active) PanelAccent else PanelLine, RoundedCornerShape(16.dp))
+                    .background(if (active) PanelTint else Ui.surface)
+                    .border(2.dp, if (active) PanelAccent else Ui.divider, RoundedCornerShape(16.dp))
                     .combinedClickable(
                         onClick = { onPick(value) },
                         onLongClick = {

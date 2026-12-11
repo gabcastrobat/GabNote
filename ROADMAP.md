@@ -12,7 +12,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **16 Backend y subida** — Proyecto en Neon, inicio de sesión desde la app y subida de cambios.
 - [x] **17 Archivos** — Subida de fotos, stickers y PDF, descarga perezosa y limpieza segura.
 - [x] **18 Bajada y conflictos** — Bajar cambios de otros dispositivos y resolver conflictos.
-- [ ] **19 Versión para celular** *(en revisión)* — Modo dedo, barra compacta y biblioteca de una columna para pantallas pequeñas. Revisión 2026-12-10: InputRouterTest 9/9 en la tablet; en el celular se arregló la fila de abajo (se encimaba), la barra compacta (↩️, ☝️ y 🧰 quedaban fuera; los colores rápidos van al final) y el título "Cuadernos" cortado.
+- [x] **19 Versión para celular** — Modo dedo, barra compacta y biblioteca de una columna para pantallas pequeñas (arreglos del celular el 2026-12-10).
 - [x] **20a Panel de hojas** — Panel lateral con miniaturas de todas las hojas del cuaderno para verlas y saltar entre ellas.
 - [x] **20b Acciones de hojas** — Agregar, duplicar, borrar y reordenar hojas desde el panel.
 

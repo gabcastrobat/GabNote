@@ -171,6 +171,17 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Después: botón "Resumir" en cada grabación, el resumen se guarda junto a ella y lo puedo
   pegar en la hoja como cuadro de texto (Etapa 22).
 - La clave de la API va en ajustes, nunca en el código ni en el repo.
+- Elegida la opción A (Gemini Flash-Lite, pago por uso). Hecho: "✨ Resumir con IA" debajo de cada
+  grabación del panel 🎙️. ai/GeminiSummarizer.kt sube el .m4a con la Files API (resumable), espera
+  a que quede ACTIVE, pide el resumen con generateContent (modelo `gemini-3.5-flash-lite`) y borra el
+  archivo de Google. Resumen en texto simple: título, "Puntos clave:" y "Pendientes:" con viñetas "• ".
+- El resumen se guarda en filesDir/summaries/<uid de la grabación>.txt: solo en este dispositivo (no se
+  sincroniza), entra en el backup y se borra con la grabación. "📝 Resumen" lo abre con Pegar en la
+  hoja (cuadro de texto de la Etapa 22), Copiar y Rehacer.
+- Ajustes → Resumen con IA: pegar, guardar o borrar la clave (prefs "gabnote_secret", excluida de la
+  copia de Android en res/xml/data_extraction_rules.xml y del backup de GabNote).
+- Si la grabación solo está en la nube, primero se baja (WiFi) y hay que volver a tocar Resumir. Salir
+  del cuaderno a mitad de un resumen lo cancela.
 
 ### 34 — Modo oscuro
 - Ajuste: claro, oscuro o seguir al sistema. Aplica a biblioteca, barras y paneles.

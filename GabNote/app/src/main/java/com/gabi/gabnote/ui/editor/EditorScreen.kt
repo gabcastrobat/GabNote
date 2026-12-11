@@ -515,7 +515,10 @@ fun EditorScreen(
                         inSheet = true,
                     )
                     SidePanel.LAYERS -> LayersPanel(vm = vm, onClose = { panel = SidePanel.NONE }, inSheet = true)
-                    SidePanel.RECORDINGS -> RecordingsPanel(vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE }, inSheet = true)
+                    SidePanel.RECORDINGS -> RecordingsPanel(
+                        vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE }, inSheet = true,
+                        onPasteText = { canvasRef?.pasteText(it); panel = SidePanel.NONE },
+                    )
                     SidePanel.NONE -> Unit
                 }
             }
@@ -549,6 +552,7 @@ fun EditorScreen(
             SidePanel.RECORDINGS -> RecordingsPanel(
                 vm = vm, active = recording, onRecord = ::record, onClose = { panel = SidePanel.NONE },
                 modifier = Modifier.align(Alignment.CenterEnd),
+                onPasteText = { canvasRef?.pasteText(it) },
             )
             SidePanel.NONE -> Unit
         }

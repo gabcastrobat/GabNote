@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +74,8 @@ fun RecordingsPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     inSheet: Boolean = false,
+    /** Etapa 33: pegar un resumen en la hoja como cuadro de texto. */
+    onPasteText: (String) -> Unit = {},
 ) {
     var deleting by remember { mutableStateOf<RecordingEntity?>(null) }
     val elapsed = rememberRecordingElapsed(active)
@@ -99,7 +102,18 @@ fun RecordingsPanel(
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(vm.recordings, key = { it.id }) { rec ->
-                    RecordingRow(rec, vm.player, onPlay = { vm.playRecording(rec) }, onDelete = { deleting = rec })
+                    Column {
+                        RecordingRow(rec, vm.player, onPlay = { vm.playRecording(rec) }, onDelete = { deleting = rec })
+                        // Etapa 33: resumen con IA.
+                        SummaryActions(
+                            summary = vm.summaries[rec.uid],
+                            busy = vm.summarizingUid == rec.uid,
+                            otherBusy = vm.summarizingUid != null && vm.summarizingUid != rec.uid,
+                            stage = vm.summaryStage,
+                            onSummarize = { vm.summarize(rec) },
+                            onPaste = onPasteText,
+                        )
+                    }
                 }
             }
         }
@@ -163,6 +177,58 @@ private fun RecordingRow(rec: RecordingEntity, player: RecordingPlayer, onPlay: 
             TextButton(onClick = player::nextSpeed) { Text(RecordingPlayer.speedLabel(player.speed), fontSize = 14.sp, color = Accent) }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onDelete) { Text("🗑️", fontSize = 18.sp) }
+        }
+    }
+}
+
+/**
+ * Etapa 33: debajo de cada grabación, "✨ Resumir con IA" o, si ya hay resumen, "📝 Resumen" que se
+ * abre con Pegar en la hoja, Copiar y Volver a resumir.
+ */
+@Composable
+private fun SummaryActions(
+    summary: String?,
+    busy: Boolean,
+    otherBusy: Boolean,
+    stage: String,
+    onSummarize: () -> Unit,
+    onPaste: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp)) {
+        when {
+            busy -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+                androidx.compose.material3.CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+                Text(stage.ifEmpty { "Resumiendo…" }, color = Muted, fontSize = 13.sp)
+            }
+            summary == null -> TextButton(onClick = onSummarize, enabled = !otherBusy) {
+                Text("✨ Resumir con IA", fontSize = 14.sp, color = if (otherBusy) Muted else Accent)
+            }
+            else -> {
+                TextButton(onClick = { open = !open }) {
+                    Text(if (open) "📝 Resumen ▴" else "📝 Resumen ▾", fontSize = 14.sp, color = Accent)
+                }
+                if (open) {
+                    Text(
+                        summary,
+                        color = Ink,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Ui.surface)
+                            .padding(10.dp),
+                    )
+                    Row {
+                        TextButton(onClick = { onPaste(summary) }) { Text("Pegar en la hoja", fontSize = 13.sp, color = Accent) }
+                        TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(summary)) }) {
+                            Text("Copiar", fontSize = 13.sp, color = Accent)
+                        }
+                        TextButton(onClick = onSummarize, enabled = !otherBusy) { Text("Rehacer", fontSize = 13.sp, color = Muted) }
+                    }
+                }
+            }
         }
     }
 }

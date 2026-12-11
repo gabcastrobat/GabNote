@@ -287,6 +287,8 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
 
             Card { Appearance() }
 
+            Card { AiKey() }
+
             Card {
                 Text("Backup", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                 Text(
@@ -429,4 +431,51 @@ private fun Card(content: @Composable ColumnScope.() -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
     )
+}
+
+/**
+ * Etapa 33: clave de la API de Gemini para "✨ Resumir con IA" en las grabaciones. Se guarda solo en
+ * este dispositivo; no entra en el backup ni en la copia de Android, y nunca va al repo.
+ */
+@Composable
+private fun ColumnScope.AiKey() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var saved by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.gabi.gabnote.ai.AiSettings.apiKey(context)) }
+    var draft by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    Text("Resumen con IA", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+    Text(
+        "En el panel 🎙️ de un cuaderno, \"✨ Resumir con IA\" manda la grabación a Gemini (Google) y guarda el resumen junto a ella. " +
+            "Necesita internet y tu clave de la API de Gemini (se saca gratis en aistudio.google.com → Get API key). " +
+            "Con la cuota gratis, Google puede usar el audio para mejorar sus productos; con la facturación activada, no.",
+        color = Muted, fontSize = 14.sp,
+    )
+    val current = saved
+    Text(
+        if (current == null) "Clave: no hay." else "Clave guardada: …${current.takeLast(4)}",
+        color = Ink, fontSize = 15.sp,
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it.trim() },
+        label = { Text(if (current == null) "Pegar la clave" else "Pegar una clave nueva") },
+        singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(
+            onClick = {
+                com.gabi.gabnote.ai.AiSettings.setApiKey(context, draft)
+                saved = com.gabi.gabnote.ai.AiSettings.apiKey(context)
+                draft = ""
+            },
+            enabled = draft.isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(containerColor = Accent),
+        ) { Text("Guardar clave") }
+        if (current != null) TextButton(onClick = {
+            com.gabi.gabnote.ai.AiSettings.setApiKey(context, null)
+            saved = null
+        }) { Text("Borrar clave", color = Danger) }
+    }
+    Text("Modelo: ${com.gabi.gabnote.ai.GeminiSummarizer.MODEL}. Cada hora de audio cuesta unos centavos de dólar.", color = Muted, fontSize = 12.sp)
 }

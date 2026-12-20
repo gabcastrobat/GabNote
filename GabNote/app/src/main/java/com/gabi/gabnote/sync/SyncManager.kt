@@ -67,6 +67,7 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
     private val remote: RemoteStore = NeonRemoteStore(auth, http)
     val engine = SyncEngine(db, remote, prefs)
     val files = FileSync(context, db, remote)
+    private val pageText = PageTextUpload(db, remote, prefs)
     private val applier by lazy { SyncApplier(db, (context.applicationContext as GabNoteApp).repository, remote) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -174,6 +175,7 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
             lastError.value = null
             _lastSync.value = System.currentTimeMillis()
             onPullSucceeded()
+            uploadPageText()
         } catch (e: RemoteException) {
             lastError.value = when (e) {
                 is RemoteException.SignedOut -> "La sesión venció. Vuelve a iniciar sesión desde ☁️ Cuenta."
@@ -181,6 +183,25 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
                 is RemoteException.Server -> "La nube respondió con un error (${e.code}). Se reintentará solo."
             }
             throw e
+        }
+    }
+
+    /**
+     * Etapa 39: el texto leído de las hojas, para SyntaxStudy. Es un extra: si falla (sin red, o
+     * la nube todavía no tiene la migración 013) se reintenta en otra pasada y la sincronización
+     * de los cuadernos sigue como si nada.
+     */
+    private suspend fun uploadPageText() {
+        if (engine.paused.value) return
+        try {
+            val n = pageText.run()
+            if (n > 0) Log.i(TAG, "Texto de hojas subido: $n")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Cualquier falla (red, nube sin la migración 013, respuesta rara): espera y reintenta.
+            pageText.backOff()
+            Log.w(TAG, "No se pudo subir el texto de las hojas (se reintenta luego): ${e.message}")
         }
     }
 

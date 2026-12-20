@@ -39,6 +39,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **36 Arreglos de la revisión** — Grosor estable al girar, zoom que no se reinicia, trazos que no se pierden al cambiar de hoja, palma que no pasa de hoja, sin hojas en blanco por accidente y dibujo más liviano.
 - [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
 - [x] **38 Auditoría** — Congelamientos y gestos (zoom y desplazamiento), portadas propias, hoja oscura y 5 colores rápidos junto a las plumas.
+- [ ] **39 Texto para SyntaxStudy** — Subir a la nube el texto ya leído de cada hoja para estudiar los cuadernos en SyntaxStudy (flashcards, Feynman, quiz).
 
 ## Detalle de cada etapa
 
@@ -270,3 +271,18 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Colores rápidos: 5 colores justo después de 🎨 (negro, azul, rojo, verde, naranja). Un toque los
   elige (y, desde el borrador o el lazo, vuelve a la pluma); mantener presionado guarda ahí el
   color actual.
+
+### 39 — Texto para SyntaxStudy (pedido de Gabi: conectar los cuadernos con SyntaxStudy)
+- Qué hace: el texto que el índice de la 25b ya leyó de cada hoja (letra a mano + cuadros de
+  texto) se sube a la nube, para que SyntaxStudy lo lea con la misma cuenta y arme sesiones de
+  estudio. La tablet no lee nada extra: usa lo que la 25b ya guarda en page_text.
+- Nube (backend/sql/013_page_text.sql): tabla page_text con RLS (una fila por hoja), RPC
+  page_text_state y page_text_push para la tablet, y study_notebooks y study_notebook_text para
+  SyntaxStudy. No toca sync_push ni sync_pull: la sincronización entre dispositivos no cambia.
+- App: PageTextUpload corre después de cada sincronización exitosa, solo si el índice leyó algo
+  nuevo o cada 30 min. Pregunta a la nube qué tiene ({hoja → updatedAt}) y sube lo distinto, en
+  lotes. No cambia el esquema de Room. Si falla (sin red o sin la migración 013) se reintenta
+  luego y el indicador de sincronización no muestra error.
+- Solo con sesión: en modo local no sale nada de la tablet.
+- Antes de instalar: aplicar la migración (`npm run migrate`) y `neon data-api refresh-schema`.
+

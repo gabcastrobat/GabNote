@@ -246,7 +246,12 @@ class HandwritingIndexWorker(context: Context, params: WorkerParameters) : Corou
         }
         val start = System.currentTimeMillis()
         val n = HandwritingIndex.runPending(app.database, app.repository, canContinue = { HandwritingIndex.canRun(app) && !isStopped })
-        if (n > 0) Log.i(HandwritingIndex.TAG, "Leídas $n hojas en ${System.currentTimeMillis() - start} ms")
+        if (n > 0) {
+            Log.i(HandwritingIndex.TAG, "Leídas $n hojas en ${System.currentTimeMillis() - start} ms")
+            // Etapa 39: el texto nuevo sube a la nube con la próxima sincronización (para SyntaxStudy).
+            com.gabi.gabnote.sync.SyncPrefs(app).pageTextDirty = true
+            app.sync.requestSync(delaySeconds = 30)
+        }
         // Se paró porque volviste a escribir: lo que falta se lee más tarde (WorkManager reintenta).
         if (!isStopped && HandwritingIndex.appVisible && HandwritingIndex.isCharging(app) &&
             !HandwritingIndex.canRun(app)

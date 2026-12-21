@@ -369,11 +369,18 @@ class PageDocument(
     fun imageAt(x: Float, y: Float): ImageItem? = list.asReversed().firstOrNull { it is ImageItem && it.contains(x, y) && editable(it) } as ImageItem?
     fun textAt(x: Float, y: Float): TextItem? = list.asReversed().firstOrNull { it is TextItem && it.contains(x, y) && editable(it) } as TextItem?
 
-    /** Cambio nuevo (trazo terminado o borrado terminado): entra al historial y se guarda. */
-    fun commit(change: Change) {
+    /** Cambio nuevo (trazo terminado, foto insertada…): se ve, entra al historial y se guarda. */
+    fun commit(change: Change) = record(change, alreadyApplied = false)
+
+    /**
+     * Etapa 39: antes "ya aplicado" se deducía de que hubiera un borrado en curso, y cualquier otro
+     * cambio que llegara durante el borrado (o con un borrado que quedó abierto) se guardaba pero
+     * no se veía. Ahora solo el fin del borrado ([endGesture]) dice que ya está aplicado.
+     */
+    private fun record(change: Change, alreadyApplied: Boolean) {
         if (change.isEmpty()) return
         assignLayers(change)
-        if (gesture == null) apply(change)
+        if (!alreadyApplied) apply(change)
         undoStack.addLast(change)
         if (undoStack.size > HISTORY_LIMIT) undoStack.removeFirst()
         redoStack.clear()
@@ -458,9 +465,9 @@ class PageDocument(
     /** Termina el gesto y lo guarda como un solo paso de deshacer. */
     fun endGesture() {
         val g = gesture ?: return
-        val change = Change(g.removedOriginals.values.toList(), g.created.values.toList())
-        commit(change)
         gesture = null
+        // Lo borrado ya se ve (applyLive): solo falta el historial y guardarlo.
+        record(Change(g.removedOriginals.values.toList(), g.created.values.toList()), alreadyApplied = true)
     }
 
     private fun apply(change: Change) {

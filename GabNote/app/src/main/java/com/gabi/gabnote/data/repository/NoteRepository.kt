@@ -45,7 +45,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
@@ -61,6 +64,14 @@ class NoteRepository(private val db: GabNoteDatabase) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
+    /**
+     * Etapa 41: escrituras de la cola que fallaron (guardar un trazo, renombrar, borrar…). Las
+     * lecturas y lo que se espera con `run` le llegan a quien lo pidió; esto es lo que antes se
+     * perdía en silencio. Lo escucha el editor para avisar.
+     */
+    private val _saveFailures = MutableSharedFlow<Throwable>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val saveFailures: SharedFlow<Throwable> = _saveFailures
+
     init {
         scope.launch {
             for (job in queue) {
@@ -69,6 +80,7 @@ class NoteRepository(private val db: GabNoteDatabase) {
                     job()
                 } catch (e: Exception) {
                     android.util.Log.e("GabNote", "Error al guardar", e)
+                    _saveFailures.tryEmit(e)
                 }
             }
         }

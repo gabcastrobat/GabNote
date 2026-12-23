@@ -40,6 +40,23 @@ Las etapas 1–14 se hicieron antes de este archivo.
 - [x] **37 Dónde me quedé** — Al volver a un cuaderno (o a un material al lado) se abre en la misma hoja, con el mismo zoom y desplazamiento.
 - [x] **38 Auditoría** — Congelamientos y gestos (zoom y desplazamiento), portadas propias, hoja oscura y 5 colores rápidos junto a las plumas.
 
+## Pendientes (auditoría de diciembre de 2026)
+
+En el orden recomendado: primero lo que pierde trabajo o se siente lento, después funciones.
+
+- [ ] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
+- [ ] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
+- [ ] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
+- [ ] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
+- [ ] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
+- [ ] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
+- [ ] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas y conservar el uid al mover, deshacer o rehacer (toca el backend).
+- [ ] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
+- [ ] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
+- [ ] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
+- [ ] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
+- [ ] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
+
 ## Detalle de cada etapa
 
 Viene del plan de Gabi (etapas 17–33), con la numeración de este archivo. Equivalencias con el
@@ -270,3 +287,76 @@ plan original: 17 → 21, 18 → 22, 19 → 23, 20 → 24, 21a/b → 25a/b, 22 �
 - Colores rápidos: 5 colores justo después de 🎨 (negro, azul, rojo, verde, naranja). Un toque los
   elige (y, desde el borrador o el lazo, vuelve a la pluma); mantener presionado guarda ahí el
   color actual.
+
+## Auditoría de diciembre de 2026 (etapas 39–49)
+
+Salen de una revisión completa del código. Las rutas son desde `GabNote/app/src/main/java/com/gabi/gabnote/`.
+Aparte, sin etapa propia: NoteCanvasView (2100 líneas) y EditorViewModel (1764) conviene partirlos
+en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
+
+### 39 — Cambiar de hoja a mitad de un gesto
+- El problema: borrar con el lápiz y, con la otra mano, tocar una miniatura del panel de hojas (o
+  cualquier botón que cambie de hoja) dejaba la hoja vieja "a mitad de un borrado" para siempre.
+  Lo borrado no se guardaba; al volver a esa hoja, lo que se escribía se guardaba pero desaparecía
+  de la pantalla hasta reabrir el cuaderno. Lo mismo con cualquier cambio que llegara durante un
+  borrado (por ejemplo, insertar una foto desde la barra).
+- Hecho: al cambiar de hoja con el lápiz apoyado, el gesto se cierra en la hoja donde empezó
+  (canvas/NoteCanvasView.kt, closeGestureForPageChange):
+  - Lo borrado se guarda en ella, como si se hubiera levantado el lápiz.
+  - La autoforma en espera deja el trazo a mano tal como se dibujó.
+  - Lazo, mover una selección, formas, cintas, etiquetas, recortes y cuadros de texto nuevos se
+    anulan: no saltan a la otra hoja. El resto del gesto, hasta levantar el lápiz, no hace nada.
+  - El trazo de tinta en curso sigue como en la etapa 36.
+- canvas/PageDocument.kt: solo el fin del borrado cuenta como "ya aplicado"; cualquier otro cambio
+  se ve siempre. Prueba de JVM: PageDocumentGestureTest.
+
+### 40 — Pasar de hoja al instante
+- Hoy showPage deja la hoja en null mientras la lee de la base (ui/editor/EditorViewModel.kt) y se
+  ve un instante en blanco.
+- Al mostrar una hoja, cargar en segundo plano la anterior y la siguiente en el caché `loaded`
+  (que ya guarda 6). Sin trabar la escritura: con prioridad baja y cancelable.
+
+### 41 — Aviso si no se pudo guardar
+- La cola de escritura de NoteRepository atrapa los errores y solo los escribe en el log.
+- Mandar el error al editor: "⚠️ No se pudo guardar el último cambio" (una vez, no por cada trazo).
+
+### 42 — Borrador rápido en hojas llenas
+- Por cada muestra del lápiz, el borrador filtra toda la hoja (editableInks), revisa todos los
+  trazos y vuelve a grabar la hoja entera.
+- Primero medir con una hoja de unos 1500 trazos. Después: índice por zonas (cuadrícula) para el
+  borrador, el lazo, audioStrokeAt y canAppend. De paso, nextZ() en O(1) (la lista ya está
+  ordenada por z).
+
+### 43a — PDF buscable
+- page_text.segments ya tiene cada línea reconocida con su caja. Escribirlas como texto invisible
+  sobre cada página exportada (las hojas sin indexar salen como hoy).
+
+### 43b — PDF con tinta vectorial
+- Hoy cada hoja es una imagen de 200 DPI (canvas/PdfExporter.kt). Dibujar los trazos como líneas
+  en la página del PDF; si androidx.ink no lo permite sobre el lienzo de PdfDocument, avisar y
+  proponer alternativa antes de cambiar de enfoque.
+
+### 44 — Sincronización más limpia
+- NoteRepository.persist crea cada elemento con un uid nuevo: mover, deshacer o rehacer deja una
+  lápida por elemento, y la tabla tombstone nunca se limpia.
+- Paso 1 (solo la app): purgar lápidas ya subidas con más de unos 60 días. Medir antes cuántas hay.
+- Paso 2 (toca el backend): conservar el uid cuando el id ya existía.
+
+### 45 — Palma por tamaño del toque
+- Hoy la palma se reconoce por el hover del lápiz y los 400 ms de PALM_GUARD_MS. Sumar el tamaño
+  del contacto (getTouchMajor): un toque enorme no navega.
+
+### 46 — Más zoom
+- MAX_ZOOM = 4 en NoteCanvasView. Subir a 6–8x; revisar la zona nítida del PDF con más zoom.
+
+### 47 — Curva de presión
+- Ajuste suave, normal o firme. Hace falta pasar los puntos ya convertidos a androidx.ink, como
+  hace la tinta con la regla.
+
+### 48 — Backup más liviano
+- Hoy son 7 copias completas, con grabaciones de hasta 120 min cada una. Opción "sin audios" o
+  copiar los archivos grandes una sola vez.
+
+### 49 — Arranque más rápido
+- Baseline Profile para el arranque y la primera apertura del editor. R8 en el release con reglas
+  para kotlinx.serialization, Ktor y ML Kit; probarlo con calma.

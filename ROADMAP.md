@@ -45,7 +45,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 En el orden recomendado: primero lo que pierde trabajo o se siente lento, después funciones.
 
 - [x] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
-- [ ] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
+- [x] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
 - [ ] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
 - [ ] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
 - [ ] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
@@ -329,6 +329,15 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 ### 41 — Aviso si no se pudo guardar
 - La cola de escritura de NoteRepository atrapa los errores y solo los escribe en el log.
 - Mandar el error al editor: "⚠️ No se pudo guardar el último cambio" (una vez, no por cada trazo).
+- Hecho:
+  - data/repository/NoteRepository.kt: lo que falla en la cola de escritura sale por `saveFailures`
+    (además del log). Lecturas y operaciones que se esperan ya le llegaban a quien las pidió.
+  - data/repository/SaveFailures.kt: el texto ("⚠️ No se pudo guardar el último cambio", o "…: la
+    tablet está sin espacio" si es por espacio) y como mucho un aviso cada 30 s
+    (NOTICE_INTERVAL_MS). Textos cortos: los avisos de texto de Android se cortan en dos líneas.
+  - El editor lo muestra como aviso largo (Toast LENGTH_LONG). Lo que falle con el editor cerrado
+    (por ejemplo, renombrar desde la biblioteca) solo queda en el log.
+  - No se reintenta guardar: eso sería otra etapa. Prueba de JVM: SaveFailuresTest.
 
 ### 42 — Borrador rápido en hojas llenas
 - Por cada muestra del lápiz, el borrador filtra toda la hoja (editableInks), revisa todos los

@@ -125,6 +125,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val player = com.gabi.gabnote.audio.RecordingPlayer(app, viewModelScope)
 
+    /**
+     * Etapa 41: aviso de que no se pudo guardar. Va aparte de [message] porque se muestra más
+     * tiempo; sale como mucho uno cada SaveFailures.NOTICE_INTERVAL_MS aunque fallen muchos trazos.
+     */
+    var saveWarning by mutableStateOf<String?>(null)
+
+    private val saveNotices = com.gabi.gabnote.data.repository.SaveFailures.Throttle()
+
+    init {
+        viewModelScope.launch {
+            repository.saveFailures.collect { e ->
+                if (saveNotices.shouldShow(android.os.SystemClock.uptimeMillis())) {
+                    saveWarning = com.gabi.gabnote.data.repository.SaveFailures.messageFor(e)
+                }
+            }
+        }
+    }
+
     init {
         // Avisos del servicio de grabación (guardada, muy corta, sin micrófono…).
         viewModelScope.launch { com.gabi.gabnote.audio.Recorder.events.collect { message = it } }

@@ -44,7 +44,7 @@ Las etapas 1–14 se hicieron antes de este archivo.
 
 En el orden recomendado: primero lo que pierde trabajo o se siente lento, después funciones.
 
-- [ ] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
+- [x] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
 - [ ] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
 - [ ] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
 - [ ] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
@@ -315,6 +315,16 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
   ve un instante en blanco.
 - Al mostrar una hoja, cargar en segundo plano la anterior y la siguiente en el caché `loaded`
   (que ya guarda 6). Sin trabar la escritura: con prioridad baja y cancelable.
+- Hecho (ui/editor/EditorViewModel.kt):
+  - Al mostrar una hoja, 0,3 s después (PRELOAD_DELAY_MS) se leen la siguiente y luego la
+    anterior, de a una. La lectura pasa por la misma cola que el guardado y los trazos se arman en
+    otro hilo.
+  - Una sola lectura por hoja (loadDocument): si se pasa a una hoja que se está precargando, se
+    espera esa misma lectura en vez de empezar otra. Pasar rápido varias hojas no corta lo que ya
+    se estaba leyendo: queda en memoria.
+  - En memoria quedan 8 hojas (MAX_LOADED_PAGES: 6 visitadas + 2 vecinas), para que precargar no
+    eche una hoja con su deshacer.
+  - Al abrir otro cuaderno o salir, se cortan las lecturas en curso (cancelLoads).
 
 ### 41 — Aviso si no se pudo guardar
 - La cola de escritura de NoteRepository atrapa los errores y solo los escribe en el log.

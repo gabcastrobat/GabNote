@@ -43,7 +43,10 @@ import com.gabi.gabnote.canvas.PdfBackground
 import com.gabi.gabnote.canvas.PdfExporter
 import com.gabi.gabnote.data.media.PdfFiles
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
@@ -569,11 +572,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Hojas ya cargadas, para volver rápido y conservar su deshacer/rehacer.
-     * Se guardan las últimas 6 visitadas (cada una ocupa memoria).
+     * Se guardan las últimas 8 (cada una ocupa memoria): 6 visitadas más las 2 vecinas precargadas
+     * (etapa 40), para que precargar no eche de la memoria una hoja con su deshacer.
      */
-    private val loaded = object : LinkedHashMap<Long, PageDocument>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, PageDocument>) = size > 6
+    private val loaded = object : LinkedHashMap<Long, PageDocument>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, PageDocument>) = size > MAX_LOADED_PAGES
     }
+
+    /** Etapa 40: hojas que se están leyendo de la base (la que se abre o una vecina). Una lectura por hoja. */
+    private val inFlight = HashMap<Long, Deferred<PageDocument>>()
+
+    /** Etapa 40: la precarga de las hojas vecinas de la que se ve. */
+    private var preloadJob: Job? = null
 
     private var loadJob: Job? = null
     private var busy = false
@@ -764,6 +774,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         stopPresenting()
         openJob?.cancel()
         loadJob?.cancel()
+        cancelLoads()
         notebookId = id
         deletedRemotely = false
         pages = emptyList()
@@ -823,6 +834,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         leaveNotebook()
         openJob?.cancel()
         loadJob?.cancel()
+        cancelLoads()
         notebookId = null
         document = null
         loaded.clear()
@@ -1027,27 +1039,89 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loaded[page.id]?.let {
             document = it
             configureLayers(it)
+            preloadNeighbours(index)
             return
         }
         document = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            val items = loadItems(page.id)
-            val layerMap = repository.elementLayers(page.id)
-            val audioMap = repository.elementAudio(page.id)
-            lateinit var doc: PageDocument
-            doc = PageDocument(items, idSource = repository::newElementId) { change ->
-                repository.persist(notebook, page.id, change, doc.layerOf, doc.audioOf)
+            // Si ya se estaba precargando (etapa 40), se espera esa misma lectura.
+            val doc = loadDocument(notebook, page).await()
+            if (notebookId != notebook) return@launch
+            if (currentPage?.id == page.id) {
+                configureLayers(doc)
+                document = doc
             }
-            // Etapa 29a: la capa de cada elemento.
-            doc.layerOf.putAll(layerMap)
-            // Etapa 30b: el momento de la grabación de cada trazo, y el reloj mientras se graba.
-            doc.audioOf.putAll(audioMap)
-            doc.audioClock = audioClock
-            loaded[page.id] = doc
-            configureLayers(doc)
-            if (currentPage?.id == page.id) document = doc
+            preloadNeighbours(pageIndex)
         }
+    }
+
+    /**
+     * Lee la hoja [page] de la base y arma su documento, sin mostrarlo; queda en [loaded]. Si la
+     * hoja ya se está leyendo, devuelve esa misma lectura. Cancelar a quien espera no corta la
+     * lectura: la hoja queda en memoria para cuando se llegue a ella.
+     */
+    private fun loadDocument(notebook: Long, page: PageEntity): Deferred<PageDocument> {
+        inFlight[page.id]?.let { return it }
+        lateinit var job: Deferred<PageDocument>
+        job = viewModelScope.async(start = CoroutineStart.LAZY) {
+            try {
+                val items = loadItems(page.id)
+                val layerMap = repository.elementLayers(page.id)
+                val audioMap = repository.elementAudio(page.id)
+                lateinit var doc: PageDocument
+                doc = PageDocument(items, idSource = repository::newElementId) { change ->
+                    repository.persist(notebook, page.id, change, doc.layerOf, doc.audioOf)
+                }
+                // Etapa 29a: la capa de cada elemento.
+                doc.layerOf.putAll(layerMap)
+                // Etapa 30b: el momento de la grabación de cada trazo, y el reloj mientras se graba.
+                doc.audioOf.putAll(audioMap)
+                doc.audioClock = audioClock
+                // Si mientras tanto se cambió de cuaderno, no se guarda (la memoria ya se vació).
+                if (notebookId == notebook) loaded[page.id] = doc
+                doc
+            } finally {
+                if (inFlight[page.id] === job) inFlight.remove(page.id)
+            }
+        }
+        inFlight[page.id] = job
+        job.start()
+        return job
+    }
+
+    /**
+     * Etapa 40: deja en memoria la hoja siguiente y la anterior a la [index], para que pasar de
+     * hoja sea instantáneo. Espera [PRELOAD_DELAY_MS] para que primero se dibuje la hoja actual, y
+     * va de a una (primero la siguiente, que es hacia donde se suele ir). La lectura pasa por la
+     * misma cola que el guardado y el armado de los trazos va en otro hilo: no traba la escritura.
+     */
+    private fun preloadNeighbours(index: Int) {
+        val notebook = notebookId ?: return
+        preloadJob?.cancel()
+        preloadJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(PRELOAD_DELAY_MS)
+            for (i in intArrayOf(index + 1, index - 1)) {
+                val page = pages.getOrNull(i) ?: continue
+                if (notebookId != notebook || page.id in loaded) continue
+                try {
+                    loadDocument(notebook, page).await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Una vecina que no se pudo leer se lee normal al llegar a ella.
+                    android.util.Log.w("GabNote", "No se pudo precargar la hoja ${page.id}", e)
+                }
+            }
+        }
+    }
+
+    /** Etapa 40: corta las lecturas de hojas en curso (al abrir otro cuaderno o salir). */
+    private fun cancelLoads() {
+        preloadJob?.cancel()
+        preloadJob = null
+        for (job in inFlight.values.toList()) job.cancel()
+        inFlight.clear()
     }
 
     // ---- Cambios de otro dispositivo (Etapa 18) ------------------------------------------------
@@ -1112,6 +1186,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Etapa 37: espera antes de guardar dónde me quedé (después del último cambio). */
         const val SAVE_DELAY_MS = 500L
+
+        /** Etapa 40: hojas en memoria (6 visitadas + 2 vecinas precargadas). */
+        const val MAX_LOADED_PAGES = 8
+
+        /** Etapa 40: espera antes de precargar las vecinas, para que primero se dibuje la hoja actual. */
+        const val PRELOAD_DELAY_MS = 300L
 
         /** Etapa 31: carpeta de la caché para compartir (la abre el FileProvider). */
         const val EXPORT_DIR = "exports"

@@ -34,6 +34,17 @@ interface PageTextDao {
     @Query("DELETE FROM page_text WHERE rowid IN (:pageIds)")
     suspend fun invalidate(pageIds: List<Long>)
 
+    /**
+     * Etapa 50: el texto de las hojas ya leídas y al día, con los uid que usa la nube. Las hojas
+     * sin uid todavía (antes de la carga inicial) no salen.
+     */
+    @Query(
+        "SELECT p.uid AS pageUid, n.uid AS notebookUid, t.text AS text, t.updatedAt AS updatedAt " +
+            "FROM page_text t JOIN page p ON p.id = t.rowid JOIN notebook n ON n.id = p.notebookId " +
+            "WHERE t.updatedAt = p.updatedAt AND p.uid != '' AND n.uid != ''"
+    )
+    suspend fun cloudRows(): List<PageTextCloudRow>
+
     @Query(
         "SELECT COUNT(*) FROM page p JOIN page_text t ON t.rowid = p.id WHERE t.updatedAt = p.updatedAt"
     )
@@ -66,4 +77,12 @@ class PageSearchRow(
     /** Fragmento con lo encontrado entre « ». */
     val snippet: String,
     val segments: String,
+)
+
+/** Texto de una hoja listo para subir (Etapa 50). */
+data class PageTextCloudRow(
+    val pageUid: String,
+    val notebookUid: String,
+    val text: String,
+    val updatedAt: Long,
 )

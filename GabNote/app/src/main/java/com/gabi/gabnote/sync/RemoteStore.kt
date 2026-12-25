@@ -25,12 +25,12 @@ interface RemoteStore {
     suspend fun fileExists(kind: FileKind, name: String): Boolean
 
     /**
-     * Etapa 39: texto leído de cada hoja que ya tiene la nube, {uid de hoja → updatedAt}.
+     * Etapa 50: texto leído de cada hoja que ya tiene la nube, {uid de hoja → updatedAt}.
      * Solo lo usa [PageTextUpload]; por defecto la nube no guarda texto.
      */
     suspend fun pageTextState(): Map<String, Long> = emptyMap()
 
-    /** Etapa 39: sube un lote de textos de hoja. Devuelve cuántos se guardaron. */
+    /** Etapa 50: sube un lote de textos de hoja. Devuelve cuántos se guardaron. */
     suspend fun pushPageText(rows: List<PageTextDto>): Int = 0
 }
 
@@ -141,7 +141,7 @@ data class FolderDto(
     @SerialName("updated_at") val updatedAt: Long,
 )
 
-/** Texto leído de una hoja (Etapa 39), para que SyntaxStudy lo use como material de estudio. */
+/** Texto leído de una hoja (Etapa 50), para que SyntaxStudy lo use como material de estudio. */
 @Serializable
 data class PageTextDto(
     @SerialName("page_uid") val pageUid: String,

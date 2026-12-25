@@ -52,12 +52,12 @@ class SyncPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean("paused", false)
         set(v) = prefs.edit().putBoolean("paused", v).apply()
 
-    /** Etapa 39: el índice leyó hojas nuevas y hay texto por subir. */
+    /** Etapa 50: el índice leyó hojas nuevas y hay texto por subir. */
     var pageTextDirty: Boolean
         get() = prefs.getBoolean("pageTextDirty", true)
         set(v) = prefs.edit().putBoolean("pageTextDirty", v).apply()
 
-    /** Etapa 39: última vez que se comparó el texto local con la nube (ms). */
+    /** Etapa 50: última vez que se comparó el texto local con la nube (ms). */
     var pageTextLastCheck: Long
         get() = prefs.getLong("pageTextLastCheck", 0)
         set(v) = prefs.edit().putLong("pageTextLastCheck", v).apply()

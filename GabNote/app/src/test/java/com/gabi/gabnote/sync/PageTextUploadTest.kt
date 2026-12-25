@@ -4,7 +4,7 @@ import com.gabi.gabnote.data.dao.PageTextCloudRow
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Etapa 39: qué texto se sube y en qué lotes. */
+/** Etapa 50: qué texto se sube y en qué lotes. */
 class PageTextUploadTest {
 
     private fun row(uid: String, updatedAt: Long, text: String = "texto") =

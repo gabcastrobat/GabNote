@@ -35,7 +35,7 @@ interface PageTextDao {
     suspend fun invalidate(pageIds: List<Long>)
 
     /**
-     * Etapa 39: el texto de las hojas ya leídas y al día, con los uid que usa la nube. Las hojas
+     * Etapa 50: el texto de las hojas ya leídas y al día, con los uid que usa la nube. Las hojas
      * sin uid todavía (antes de la carga inicial) no salen.
      */
     @Query(
@@ -79,7 +79,7 @@ class PageSearchRow(
     val segments: String,
 )
 
-/** Texto de una hoja listo para subir (Etapa 39). */
+/** Texto de una hoja listo para subir (Etapa 50). */
 data class PageTextCloudRow(
     val pageUid: String,
     val notebookUid: String,

@@ -168,6 +168,13 @@ fun EditorScreen(
             vm.message = null
         }
     }
+    // Etapa 41: no se pudo guardar (más tiempo en pantalla que los avisos de siempre).
+    LaunchedEffect(vm.saveWarning) {
+        vm.saveWarning?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            vm.saveWarning = null
+        }
+    }
 
     // Pegar (Etapa 23): lo de GabNote, o texto/imagen de otra app, centrado en lo que se ve.
     val paste: () -> Unit = paste@{

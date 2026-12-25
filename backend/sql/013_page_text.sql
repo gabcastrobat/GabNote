@@ -1,4 +1,4 @@
--- GabNote · Etapa 39 · Texto de las hojas en la nube (para SyntaxStudy).
+-- GabNote · Etapa 50 · Texto de las hojas en la nube (para SyntaxStudy).
 --
 -- Solo agrega. La tablet ya lee cada hoja con ML Kit (Etapa 25b) y guarda el texto en la tabla
 -- local page_text (escritura a mano + cuadros de texto). Aquí se guarda una copia de ese texto

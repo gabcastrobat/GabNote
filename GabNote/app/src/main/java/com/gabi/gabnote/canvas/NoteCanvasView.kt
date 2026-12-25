@@ -124,6 +124,8 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     var document: PageDocument? = null
         set(value) {
             if (field === value) return
+            // Etapa 39: un gesto del lápiz a medio hacer se cierra en la hoja donde empezó.
+            closeGestureForPageChange()
             // Lo que se estaba escribiendo se guarda en su hoja antes de cambiar.
             finishTextEdit()
             field?.onChanged = null
@@ -144,6 +146,48 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             // Etapa 36: lo escrito mientras esta hoja cargaba entra ahora, en esta hoja.
             if (value != null) commitWaitingInk(value)
         }
+
+    /**
+     * Etapa 39: se cambió de hoja con el lápiz todavía apoyado (por ejemplo, tocando una miniatura
+     * del panel de hojas con la otra mano mientras se borra). Antes la hoja vieja quedaba "a mitad
+     * de un borrado" para siempre: lo borrado no se guardaba y lo que se escribía después en ella
+     * se guardaba pero desaparecía de la pantalla.
+     *
+     * Ahora, todavía con la hoja vieja:
+     * - Lo borrado se confirma en ella, como si se hubiera levantado el lápiz.
+     * - La autoforma en espera deja el trazo a mano tal como se dibujó.
+     * - El lazo, mover una selección, las formas, las cintas, las etiquetas, los recortes y los
+     *   cuadros de texto nuevos se anulan: no saltan a la otra hoja.
+     * El resto del gesto, hasta levantar el lápiz, no hace nada. El trazo de tinta en curso sigue
+     * como en la etapa 36 (entra en la hoja que queda abierta).
+     */
+    private fun closeGestureForPageChange() {
+        if (erasing != null) finishErasing()
+        if (fingerAction == FingerAction.MANIPULATE) {
+            cancelManipulation()
+            fingerAction = FingerAction.NONE
+        }
+        when (stylusAction) {
+            StylusAction.ERASE -> Unit
+            StylusAction.MANIPULATE -> cancelManipulation()
+            StylusAction.LASSO, StylusAction.TAG, StylusAction.CROP, StylusAction.TEXT -> overlay.setLasso(null)
+            StylusAction.SHAPE -> overlay.setShapePreview(null, 0, 0f)
+            StylusAction.AUTOSHAPE -> keepHandStrokeOfAutoShape()
+            StylusAction.TAPE -> overlay.setTapePreview(null)
+            else -> return
+        }
+        stylusAction = StylusAction.DONE
+    }
+
+    /** La autoforma no se llegó a confirmar: el trazo a mano queda en su hoja, tal cual. */
+    private fun keepHandStrokeOfAutoShape() {
+        overlay.setShapePreview(null, 0, 0f)
+        autoResult = null
+        val doc = document ?: return
+        val pen = currentPen ?: return
+        val hand = runCatching { InkItem(doc.newId(), doc.nextZ(), pen.type, Stroke(brushFor(pen), handInputs)) }.getOrNull()
+        if (hand != null) doc.commit(Change(emptyList(), listOf(hand)))
+    }
 
     /** Trazo que se está agregando (lo usa onChanged para dibujarlo encima, sin redibujar todo). */
     private var appendingInk: InkItem? = null

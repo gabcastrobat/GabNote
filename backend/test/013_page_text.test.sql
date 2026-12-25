@@ -1,4 +1,4 @@
--- Etapa 39: prueba de page_text con dos usuarios (ana y beto). Ver backend/README.md.
+-- Etapa 50: prueba de page_text con dos usuarios (ana y beto). Ver backend/README.md.
 \set ON_ERROR_STOP on
 -- helper: actuar como un usuario
 create or replace function pg_temp.as_user(u text) returns void language plpgsql as $$

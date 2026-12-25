@@ -4,7 +4,7 @@ import com.gabi.gabnote.data.dao.PageTextCloudRow
 import com.gabi.gabnote.data.db.GabNoteDatabase
 
 /**
- * Etapa 39: sube a la nube el texto que el índice de la Etapa 25b ya leyó de cada hoja (letra a
+ * Etapa 50: sube a la nube el texto que el índice de la Etapa 25b ya leyó de cada hoja (letra a
  * mano + cuadros de texto), para que SyntaxStudy arme sesiones de estudio con los cuadernos.
  *
  * - Solo sube; nunca baja ni toca la base local (cada tablet sigue leyendo sus propias hojas).

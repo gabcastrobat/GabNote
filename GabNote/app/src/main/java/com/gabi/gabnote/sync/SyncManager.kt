@@ -187,7 +187,7 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
     }
 
     /**
-     * Etapa 39: el texto leído de las hojas, para SyntaxStudy. Es un extra: si falla (sin red, o
+     * Etapa 50: el texto leído de las hojas, para SyntaxStudy. Es un extra: si falla (sin red, o
      * la nube todavía no tiene la migración 013) se reintenta en otra pasada y la sincronización
      * de los cuadernos sigue como si nada.
      */

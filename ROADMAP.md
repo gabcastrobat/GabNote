@@ -46,7 +46,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 
 - [x] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
 - [x] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
-- [ ] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
+- [x] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
 - [ ] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
 - [ ] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
 - [ ] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
@@ -346,6 +346,20 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 - Primero medir con una hoja de unos 1500 trazos. Después: índice por zonas (cuadrícula) para el
   borrador, el lazo, audioStrokeAt y canAppend. De paso, nextZ() en O(1) (la lista ya está
   ordenada por z).
+- Hecho:
+  - canvas/PageIndex.kt: la hoja partida en cuadros de 256 unidades; cada elemento anotado en los
+    que toca su caja. PageDocument lo mantiene al día en cada cambio (también deshacer, rehacer y
+    cambios de otro dispositivo).
+  - El borrador (los dos), el lazo, el toque sobre trazos con audio y el dibujo rápido del trazo
+    nuevo (canAppend) miran solo los elementos de su zona. El borrador pide la zona con margen de
+    radio + el pincel más grueso de la hoja, así que corta exactamente lo mismo que antes.
+  - nextZ() toma la z del último de la lista. La lista de trazos (inks) se arma solo cuando se pide.
+  - Resguardo: una caja absurda (coordenadas rotas) no se pierde ni traba el índice.
+  - Medir: EraserIndexBenchmarkTest (prueba en la tablet, no toca los cuadernos) compara en una
+    hoja de 1500 trazos el borrador recorriendo toda la hoja contra por zonas, revisa que corten
+    lo mismo y mide cuánto tarda volver a grabar la hoja entera. Pruebas de JVM: PageIndexTest.
+  - No cambia: mientras se borra, la hoja se vuelve a grabar entera en cada cuadro. Si la medición
+    dice que eso pesa más que un cuadro (11 ms a 90 Hz), queda para otra etapa.
 
 ### 43a — PDF buscable
 - page_text.segments ya tiene cada línea reconocida con su caja. Escribirlas como texto invisible

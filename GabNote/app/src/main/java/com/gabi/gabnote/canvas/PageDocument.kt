@@ -254,6 +254,20 @@ class PageDocument(
     private val list = ArrayList(initialItems.sortedWith(order))
     val items: List<PageItem> get() = list
 
+    /** Etapa 42: qué hay en cada zona de la hoja (para el borrador, el lazo y los toques). */
+    private val index = PageIndex(order).apply { list.forEach { add(it) } }
+
+    /** Elementos cuya caja toca el rectángulo (coordenadas de la hoja), en el orden de la hoja. */
+    fun itemsNear(left: Float, top: Float, right: Float, bottom: Float): List<PageItem> =
+        index.near(left, top, right, bottom)
+
+    /** Trazos que se pueden borrar cerca del rectángulo (sin capas ocultas ni bloqueadas). */
+    fun editableInksNear(left: Float, top: Float, right: Float, bottom: Float): List<InkItem> =
+        index.near(left, top, right, bottom).filterIsInstance<InkItem>().filter(editable)
+
+    /** Grosor del pincel más grueso de la hoja: margen para pedir zonas al borrador. */
+    val maxBrushSize: Float get() = index.maxBrushSize
+
     // ---- Capas (Etapa 29a) ---------------------------------------------------------------------
 
     /** Capa de cada elemento (id de la capa; null o sin entrada = Principal). Se conserva al quitar (deshacer). */
@@ -345,9 +359,10 @@ class PageDocument(
         onChanged?.invoke()
     }
 
-    /** Solo los trazos (lo que usan el borrador y la autoforma). */
-    var inks: List<InkItem> = list.filterIsInstance<InkItem>()
-        private set
+    /** Solo los trazos (lo que usa la autoforma). Etapa 42: se arma solo cuando se pide. */
+    val inks: List<InkItem>
+        get() = cachedInks ?: list.filterIsInstance<InkItem>().also { cachedInks = it }
+    private var cachedInks: List<InkItem>? = null
 
     private val undoStack = ArrayDeque<Change>()
     private val redoStack = ArrayDeque<Change>()
@@ -362,7 +377,8 @@ class PageDocument(
     val canRedo get() = redoStack.isNotEmpty()
 
     fun newId(): Long = idSource()
-    fun nextZ(): Int = (list.maxOfOrNull { it.z } ?: -1) + 1
+    /** Etapa 42: la lista ya está ordenada por z, así que el último tiene la más alta. */
+    fun nextZ(): Int = (list.lastOrNull()?.z ?: -1) + 1
 
     /** Elemento encima de todo en (x, y): cinta, foto o sticker. */
     fun tapeAt(x: Float, y: Float): TapeItem? = list.asReversed().firstOrNull { it is TapeItem && it.contains(x, y) && editable(it) } as TapeItem?
@@ -475,13 +491,15 @@ class PageDocument(
         if (change.removed.isNotEmpty()) {
             val ids = change.removed.mapTo(HashSet()) { it.id }
             list.removeAll { it.id in ids }
+            change.removed.forEach(index::remove)
         }
         for (item in change.added) {
-            var index = list.binarySearch(item, order)
-            if (index < 0) index = -index - 1
-            list.add(index, item)
+            var at = list.binarySearch(item, order)
+            if (at < 0) at = -at - 1
+            list.add(at, item)
+            index.add(item)
         }
-        inks = list.filterIsInstance<InkItem>()
+        cachedInks = null
     }
 }
 

@@ -415,7 +415,8 @@ class CommittedStrokesView(context: Context, private val viewport: Viewport) : V
         val mine = if (visible.isEmpty()) 0 else rank(item)
         if (mine < 0) return false
         val area = RectF(b.xMin - 2f, b.yMin - 2f, b.xMax + 2f, b.yMax + 2f)
-        for (other in doc.items) {
+        // Etapa 42: solo lo que está alrededor del trazo nuevo (antes, toda la hoja).
+        for (other in doc.itemsNear(area.left, area.top, area.right, area.bottom)) {
             if (other.id == item.id) continue
             val r = if (visible.isEmpty()) 0 else rank(other)
             val above = r > mine || (r == mine && (other is TextItem || other is TapeItem || other.z > item.z))

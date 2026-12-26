@@ -369,7 +369,10 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val p = toScreenPage(x, y)
         val radius = 14f * density / viewport.scale
         val hidden = layers.filter { !it.visible }.mapTo(HashSet()) { it.key }
-        val candidates = doc.inks.filter { doc.audioOf.containsKey(it.id) && doc.layerKey(it) !in hidden }
+        // Etapa 42: solo los trazos de alrededor del dedo.
+        val candidates = doc.itemsNear(p[0] - radius, p[1] - radius, p[0] + radius, p[1] + radius)
+            .filterIsInstance<InkItem>()
+            .filter { doc.audioOf.containsKey(it.id) && doc.layerKey(it) !in hidden }
         return Erasers.strokesHit(candidates, p[0], p[1], p[0], p[1], radius).lastOrNull()?.let { doc.audioOf[it.id] }
     }
 
@@ -1502,15 +1505,24 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         // El círculo se ve siempre igual en pantalla; en la hoja es más chico cuanto más zoom.
         val radius = inputToPage.mapRadius(eraserRadius(mode))
         when (mode) {
+            // Etapa 42: solo los trazos de la zona del borrador (antes, todos los de la hoja en cada
+            // muestra del lápiz). El margen cubre lo que mira Erasers: radio + grosor del pincel.
             EraserMode.STROKE -> {
-                val hits = Erasers.strokesHit(doc.editableInks, x0, y0, x1, y1, radius)
+                val near = eraserCandidates(doc, x0, y0, x1, y1, radius)
+                val hits = Erasers.strokesHit(near, x0, y0, x1, y1, radius)
                 if (hits.isNotEmpty()) doc.applyLive(removed = hits, added = emptyList())
             }
             EraserMode.AREA -> {
-                val (removed, added) = Erasers.cut(doc.editableInks, x0, y0, x1, y1, radius, doc::newId)
+                val near = eraserCandidates(doc, x0, y0, x1, y1, radius)
+                val (removed, added) = Erasers.cut(near, x0, y0, x1, y1, radius, doc::newId)
                 if (removed.isNotEmpty()) doc.applyLive(removed, added)
             }
         }
+    }
+
+    private fun eraserCandidates(doc: PageDocument, x0: Float, y0: Float, x1: Float, y1: Float, radius: Float): List<InkItem> {
+        val pad = radius + doc.maxBrushSize + 1f
+        return doc.editableInksNear(minOf(x0, x1) - pad, minOf(y0, y1) - pad, maxOf(x0, x1) + pad, maxOf(y0, y1) + pad)
     }
 
     private fun finishErasing() {
@@ -1583,7 +1595,9 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             setSelection(listOfNotNull(hit))
             return
         }
-        val picked = Selection.select(doc.editableItems, polygon, lassoMode, rect)
+        // Etapa 42: solo lo que toca la caja del lazo (Selection hace igual su prueba exacta).
+        val near = doc.itemsNear(area.left, area.top, area.right, area.bottom).filter(doc.editable)
+        val picked = Selection.select(near, polygon, lassoMode, rect)
         setSelection(picked)
     }
 

@@ -30,7 +30,8 @@ object HighlighterBlend {
  * original sale como imagen (se ve y se imprime nítido, pero ya no se puede seleccionar).
  *
  * Los textos de GabNote (Etapa 22) van encima de esa imagen como texto de verdad (se pueden
- * seleccionar y buscar), y las cintas encima de todo, como en pantalla.
+ * seleccionar y buscar), y las cintas encima de todo, como en pantalla. Desde la Etapa 43a, lo
+ * reconocido de la letra a mano va debajo de la imagen ([PdfTextLayer]): no se ve, pero se busca.
  *
  * Se llama fuera del hilo principal. No toca el PDF original: solo lo lee.
  */
@@ -51,6 +52,11 @@ class PdfExporter(private val context: Context) {
         /** Etapa 29a: capas de la hoja (de abajo arriba) y la capa de cada elemento. Las ocultas no salen. */
         val layers: List<LayerInfo> = emptyList(),
         val itemLayers: Map<Long, Long?> = emptyMap(),
+        /**
+         * Etapa 43a: lo reconocido de la letra a mano (si la hoja está leída y no cambió desde
+         * entonces). Va como texto invisible para poder buscar en el PDF.
+         */
+        val textLines: List<PdfTextLayer.Line> = emptyList(),
     )
 
     /** Qué parte de qué hoja quedó en cada página del PDF (para ubicar los enlaces). */
@@ -252,12 +258,15 @@ class PdfExporter(private val context: Context) {
             placed += Placed(page, RectF(region), ptsW.roundToInt().toFloat(), ptsH.roundToInt().toFloat())
             val info = PdfDocument.PageInfo.Builder(ptsW.roundToInt(), ptsH.roundToInt(), document.pages.size + 1).create()
             val out = document.startPage(info)
+            // Hoja → puntos del PDF.
+            val toPts = Matrix(m).apply { postScale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat()) }
+            // Etapa 43a: primero el texto reconocido; la imagen de la hoja (opaca: fondo blanco) lo tapa.
+            drawTextLayer(out.canvas, page, region, shown, toPts)
+            bmp.setHasAlpha(false)
             out.canvas.save()
             out.canvas.scale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat())
             out.canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
             out.canvas.restore()
-            // Hoja → puntos del PDF.
-            val toPts = Matrix(m).apply { postScale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat()) }
             for (item in shown) if (item is TextItem) TextRender.draw(out.canvas, context, item, toPts, cached = false, forPdf = true)
             for (item in shown) if (item is TapeItem) {
                 out.canvas.save()
@@ -269,6 +278,41 @@ class PdfExporter(private val context: Context) {
         } finally {
             bmp.recycle()
         }
+    }
+
+    /**
+     * Etapa 43a: las líneas reconocidas de esta parte de la hoja, cada una en el lugar y del tamaño
+     * de lo escrito. Se llama antes de dibujar la imagen de la hoja, que las tapa.
+     */
+    private fun drawTextLayer(canvas: Canvas, page: Page, region: RectF, shown: List<PageItem>, toPts: Matrix) {
+        if (page.textLines.isEmpty()) return
+        val shownIds = shown.mapTo(HashSet()) { it.id }
+        val hiddenInk = page.items.filterIsInstance<InkItem>().filter { it.id !in shownIds }
+            .mapNotNull { it.bounds?.let { b -> floatArrayOf(b.xMin, b.yMin, b.xMax, b.yMax) } }
+        val textBoxes = page.items.filterIsInstance<TextItem>().map { t ->
+            val r = t.boundsRect()
+            PdfTextLayer.Line(t.text, r.left, r.top, r.right, r.bottom)
+        }
+        val lines = PdfTextLayer.linesIn(
+            page.textLines, floatArrayOf(region.left, region.top, region.right, region.bottom), textBoxes, hiddenInk,
+        )
+        val box = RectF()
+        for (line in lines) {
+            box.set(line.left, line.top, line.right, line.bottom)
+            toPts.mapRect(box)
+            textPaint.textSize = 1f
+            textPaint.textScaleX = 1f
+            val (size, scaleX) = PdfTextLayer.fit(textPaint.measureText(line.text), box.width(), box.height())
+            textPaint.textSize = size
+            textPaint.textScaleX = scaleX
+            val fm = textPaint.fontMetrics
+            canvas.drawText(line.text, box.left, box.centerY() - (fm.ascent + fm.descent) / 2, textPaint)
+        }
+    }
+
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        typeface = android.graphics.Typeface.DEFAULT
     }
 
     /**

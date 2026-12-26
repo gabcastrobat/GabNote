@@ -876,6 +876,12 @@ class NoteRepository(private val db: GabNoteDatabase) {
         return db.pageTextDao().search(terms.joinToString(" ") { "$it*" })
     }
 
+    /**
+     * Etapa 43a: las líneas reconocidas de la hoja (JSON de page_text.segments), o null si no está
+     * leída o cambió después. Pasa por la cola: espera a que se guarde lo pendiente de esa hoja.
+     */
+    suspend fun freshSegments(pageId: Long): String? = run { db.pageTextDao().freshSegments(pageId) }
+
     fun observeIndexProgress(): Flow<Pair<Int, Int>> =
         kotlinx.coroutines.flow.combine(db.pageTextDao().observeIndexedCount(), db.pageTextDao().observePageCount()) { a, b -> a to b }
 

@@ -21,6 +21,9 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -72,6 +75,34 @@ class NeonRemoteStore(
         val page = json.decodeFromString(PullResponse.serializer(), response.bodyAsText())
         return PullPage(page.items, SyncCursor(page.cursorXid, page.cursorSeq), page.hasMore)
     }
+
+    override suspend fun pageTextState(): Map<String, Long> {
+        val response = authorized { token ->
+            http.post("$dataApiUrl/rpc/page_text_state") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody("{}")
+            }
+        }
+        return json.decodeFromString(PAGE_TEXT_STATE, response.bodyAsText())
+    }
+
+    override suspend fun pushPageText(rows: List<PageTextDto>): Int {
+        val body = buildJsonObject {
+            put("rows", json.encodeToJsonElement(ListSerializer(PageTextDto.serializer()), rows))
+        }.toString()
+        val response = authorized { token ->
+            http.post("$dataApiUrl/rpc/page_text_push") {
+                bearerAuth(token)
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+        return json.decodeFromString(PageTextPushResponse.serializer(), response.bodyAsText()).written
+    }
+
+    @Serializable
+    private class PageTextPushResponse(val written: Int = 0, val removed: Int = 0)
 
     @Serializable
     private class PullResponse(
@@ -220,3 +251,6 @@ class NeonRemoteStore(
         }
     }
 }
+
+/** Respuesta de page_text_state: {uid de hoja → updatedAt}. */
+private val PAGE_TEXT_STATE = MapSerializer(String.serializer(), Long.serializer())

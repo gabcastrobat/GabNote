@@ -419,6 +419,15 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 ### 45 — Palma por tamaño del toque
 - Hoy la palma se reconoce por el hover del lápiz y los 400 ms de PALM_GUARD_MS. Sumar el tamaño
   del contacto (getTouchMajor): un toque enorme no navega.
+- Hecho (canvas/InputRouter.kt):
+  - Un contacto que no es del lápiz y mide más de PALM_TOUCH_MAJOR_MM (20 mm, eje mayor, pasado a
+    mm con DisplayMetrics.xdpi) es la palma: no empieza a navegar, aunque el lápiz esté lejos.
+  - La palma suele llegar chica y crecer: si a mitad de un gesto de dedos un contacto pasa el
+    umbral, el gesto se cancela (no pasa de hoja; el desplazamiento o el zoom quedan donde iban).
+  - El lápiz sigue ganando: escribe aunque la palma esté apoyada.
+  - Si la pantalla no informa el tamaño (0), la regla no hace nada.
+  - Medir: cada toque de dedos anota su tamaño máximo en el log (adb logcat -s GabNotePalm).
+  - Pruebas: PalmSizeTest (JVM) e InputRouterTest (en la tablet).
 
 ### 46 — Más zoom
 - MAX_ZOOM = 4 en NoteCanvasView. Subir a 6–8x; revisar la zona nítida del PDF con más zoom.

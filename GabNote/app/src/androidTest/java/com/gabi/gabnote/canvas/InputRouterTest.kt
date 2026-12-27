@@ -30,10 +30,12 @@ class InputRouterTest {
 
     private fun event(
         action: Int, time: Long, count: Int, actionIndex: Int = 0,
-        tool: Int = MotionEvent.TOOL_TYPE_FINGER,
+        tool: Int = MotionEvent.TOOL_TYPE_FINGER, major: (Int) -> Float = { 0f },
     ): MotionEvent {
         val props = Array(count) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = tool } }
-        val coords = Array(count) { i -> MotionEvent.PointerCoords().apply { x = 100f + 50 * i; y = 200f; pressure = 1f } }
+        val coords = Array(count) { i ->
+            MotionEvent.PointerCoords().apply { x = 100f + 50 * i; y = 200f; pressure = 1f; touchMajor = major(i) }
+        }
         return MotionEvent.obtain(
             0L, time, action or (actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), count, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
@@ -154,6 +156,89 @@ class InputRouterTest {
         router.onHoverEvent(hover(MotionEvent.ACTION_HOVER_MOVE, 100))
         val later = 100 + InputRouter.HOVER_STALE_MS + 1
         r.route(router, event(MotionEvent.ACTION_DOWN, later, 1), event(MotionEvent.ACTION_UP, later + 16, 1))
+        assertEquals(listOf("finger:down", "finger:up"), r.calls)
+    }
+
+    // ---- Etapa 45: la palma por el tamaño del toque ------------------------------------------
+    // Con 254 dpi, 1 mm = 10 px: el umbral de 20 mm queda en 200 px.
+
+    private fun palmRouter(r: Recorder) = InputRouter(r).apply { xdpi = 254f }
+
+    @Test
+    fun un_dedo_normal_sigue_navegando() {
+        val r = Recorder()
+        val router = palmRouter(r)
+        val dedo = { _: Int -> 90f } // 9 mm
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 0, 1, major = dedo),
+            event(MotionEvent.ACTION_MOVE, 16, 1, major = dedo),
+            event(MotionEvent.ACTION_UP, 32, 1, major = dedo),
+        )
+        assertEquals(listOf("finger:down", "finger:move", "finger:up"), r.calls)
+    }
+
+    @Test
+    fun un_toque_enorme_no_navega_aunque_el_lapiz_este_lejos() {
+        val r = Recorder()
+        val router = palmRouter(r)
+        val palma = { _: Int -> 300f } // 30 mm
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 10_000, 1, major = palma),
+            event(MotionEvent.ACTION_MOVE, 10_016, 1, major = palma),
+            event(MotionEvent.ACTION_UP, 10_032, 1, major = palma),
+        )
+        assertEquals(emptyList<String>(), r.calls)
+    }
+
+    @Test
+    fun la_palma_que_crece_cancela_el_gesto() {
+        val r = Recorder()
+        val router = palmRouter(r)
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 0, 1, major = { 80f }),
+            event(MotionEvent.ACTION_MOVE, 16, 1, major = { 150f }),
+            event(MotionEvent.ACTION_MOVE, 32, 1, major = { 260f }),
+            event(MotionEvent.ACTION_MOVE, 48, 1, major = { 260f }),
+            event(MotionEvent.ACTION_UP, 64, 1, major = { 260f }),
+        )
+        // Se cancela (no pasa de hoja) y el resto del gesto se ignora.
+        assertEquals(listOf("finger:down", "finger:move", "finger:cancel"), r.calls)
+    }
+
+    @Test
+    fun la_palma_que_se_suma_a_dos_dedos_cancela() {
+        val r = Recorder()
+        val router = palmRouter(r)
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 0, 1, major = { 90f }),
+            event(MotionEvent.ACTION_POINTER_DOWN, 16, 2, actionIndex = 1, major = { 90f }),
+            event(MotionEvent.ACTION_POINTER_DOWN, 32, 3, actionIndex = 2, major = { i -> if (i == 2) 280f else 90f }),
+            event(MotionEvent.ACTION_MOVE, 48, 3, major = { i -> if (i == 2) 280f else 90f }),
+        )
+        assertEquals(listOf("finger:down", "finger:pdown", "finger:cancel"), r.calls)
+    }
+
+    @Test
+    fun el_lapiz_escribe_aunque_la_palma_este_apoyada() {
+        val r = Recorder()
+        val router = palmRouter(r)
+        r.route(
+            router,
+            event(MotionEvent.ACTION_DOWN, 10_000, 1, major = { 300f }),
+            event(MotionEvent.ACTION_POINTER_DOWN, 10_016, 2, actionIndex = 1, tool = MotionEvent.TOOL_TYPE_STYLUS, major = { 300f }),
+        )
+        assertEquals(listOf("stylus:pdown"), r.calls)
+    }
+
+    @Test
+    fun sin_dpi_la_regla_esta_apagada() {
+        val r = Recorder()
+        val router = InputRouter(r)
+        r.route(router, event(MotionEvent.ACTION_DOWN, 10_000, 1, major = { 300f }), event(MotionEvent.ACTION_UP, 10_016, 1, major = { 300f }))
         assertEquals(listOf("finger:down", "finger:up"), r.calls)
     }
 }

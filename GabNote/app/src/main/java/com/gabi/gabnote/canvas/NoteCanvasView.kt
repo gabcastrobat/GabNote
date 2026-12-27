@@ -52,7 +52,8 @@ import kotlin.math.hypot
 class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
 
     val viewport = Viewport()
-    private val router = InputRouter(this)
+    // Etapa 45: con los dpi de la pantalla, el router reconoce la palma por el tamaño del toque.
+    private val router = InputRouter(this).apply { xdpi = context.resources.displayMetrics.xdpi }
     private val committed = CommittedStrokesView(context, viewport)
     private val inProgress = InProgressStrokesView(context)
     private val overlay = SelectionOverlayView(context, viewport)

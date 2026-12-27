@@ -1265,6 +1265,16 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Guarda lo elegido en [uri] (el lugar que eligió el selector de archivos). */
     fun exportTo(uri: Uri) = runExport(uri)
 
+    /** Etapa 43a: lo reconocido de la letra a mano de la hoja, si está leída y al día. */
+    private suspend fun recognizedLines(pageId: Long): List<com.gabi.gabnote.canvas.PdfTextLayer.Line> {
+        val json = repository.freshSegments(pageId) ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            com.gabi.gabnote.ml.HandwritingIndex.segmentsOf(json).map {
+                com.gabi.gabnote.canvas.PdfTextLayer.Line(it.t, it.l, it.tp, it.r, it.b)
+            }
+        }
+    }
+
     /** Arma lo elegido en la caché y abre la hoja de compartir. */
     fun exportAndShare() = runExport(null)
 
@@ -1306,6 +1316,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         layers = com.gabi.gabnote.canvas.LayerInfo.of(repository.layersOf(page.id), page.uid)
                             .map { if (withHidden) it.copy(visible = true) else it },
                         itemLayers = loaded[page.id]?.layerOf?.toMap() ?: repository.elementLayers(page.id),
+                        textLines = if (o.format == ExportFormat.PNG) emptyList() else recognizedLines(page.id),
                     )
                 }
                 val shared = withContext(Dispatchers.IO) {

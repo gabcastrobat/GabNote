@@ -54,6 +54,16 @@ interface PageTextDao {
     fun observePageCount(): Flow<Int>
 
     /**
+     * Etapa 43a: las líneas reconocidas de la hoja (JSON), solo si se leyó y no cambió desde
+     * entonces. null si no está leída o quedó vieja.
+     */
+    @Query(
+        "SELECT t.segments FROM page_text t JOIN page p ON p.id = t.rowid " +
+            "WHERE t.rowid = :pageId AND t.updatedAt = p.updatedAt"
+    )
+    suspend fun freshSegments(pageId: Long): String?
+
+    /**
      * Búsqueda: [match] en sintaxis FTS ("palabra* otra*", todas deben estar). Con la hoja, su
      * cuaderno, el número de hoja, un fragmento con lo encontrado entre « » y las líneas.
      */

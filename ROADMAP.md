@@ -47,7 +47,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **39 Cambiar de hoja a mitad de un gesto** — Borrar con el lápiz mientras se cambia de hoja ya no deja la hoja vieja trabada (lo borrado se guarda y lo nuevo no desaparece).
 - [x] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
 - [x] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
-- [ ] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
+- [x] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
 - [ ] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
 - [ ] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
 - [ ] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas y conservar el uid al mover, deshacer o rehacer (toca el backend).
@@ -364,6 +364,16 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 ### 43a — PDF buscable
 - page_text.segments ya tiene cada línea reconocida con su caja. Escribirlas como texto invisible
   sobre cada página exportada (las hojas sin indexar salen como hoy).
+- Hecho (canvas/PdfTextLayer.kt, canvas/PdfExporter.kt):
+  - Cada línea reconocida va en su página del PDF, en el lugar y del tamaño de lo escrito, DEBAJO
+    de la imagen de la hoja: no se ve ni se imprime, pero Ctrl+F la encuentra y se puede copiar.
+    (Transparente encima no sirve: Android no dibuja lo que tiene transparencia total.)
+  - Solo si la hoja está leída y no cambió después (freshSegments, por la cola del repositorio:
+    espera lo pendiente de guardar). Si no, la hoja sale como antes.
+  - No se repiten los cuadros de texto de GabNote (ya van como texto). Sin las capas ocultas, las
+    líneas que tocan tinta de una capa oculta no van: lo escondido no se cuela como texto.
+  - En la hoja continua, cada tramo lleva sus líneas. El PNG no cambia.
+  - Pruebas: PdfTextLayerTest (JVM) y PdfTextLayerTest (en la tablet: hay texto y no se ve).
 
 ### 43b — PDF con tinta vectorial
 - Hoy cada hoja es una imagen de 200 DPI (canvas/PdfExporter.kt). Dibujar los trazos como líneas

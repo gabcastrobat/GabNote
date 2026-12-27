@@ -25,9 +25,11 @@ object HighlighterBlend {
  * Arma un PDF nuevo (android.graphics.pdf.PdfDocument) con cada hoja: su página original de
  * fondo, si tiene, y encima todas las anotaciones, en el mismo orden de capas que en pantalla.
  *
- * Cada hoja se compone en una imagen de [DPI] puntos por pulgada y esa imagen va a la página.
- * PdfDocument solo sabe dibujar con Canvas: no puede copiar páginas de otro PDF, así que el texto
- * original sale como imagen (se ve y se imprime nítido, pero ya no se puede seleccionar).
+ * El fondo de cada hoja (su página del PDF original y la plantilla) se compone en una imagen de
+ * [DPI] puntos por pulgada. PdfDocument solo sabe dibujar con Canvas: no puede copiar páginas de
+ * otro PDF, así que el texto original sale como imagen (se ve y se imprime nítido, pero ya no se
+ * puede seleccionar). Desde la Etapa 43b, la tinta, el resaltador y las fotos van encima, directo
+ * en la página: la tinta queda vectorial (nítida con cualquier zoom).
  *
  * Los textos de GabNote (Etapa 22) van encima de esa imagen como texto de verdad (se pueden
  * seleccionar y buscar), y las cintas encima de todo, como en pantalla. Desde la Etapa 43a, lo
@@ -249,10 +251,10 @@ class PdfExporter(private val context: Context) {
                     it.recycle()
                 }
             }
-            // Textos y cintas no van en la imagen: se dibujan después, en la página del PDF.
+            // Etapa 43b: en la imagen solo queda el fondo (página del PDF y plantilla). Todo lo demás
+            // va directo a la página del PDF: la tinta como trazados (vectorial), encima del fondo.
             // Etapa 29a: capa por capa (las ocultas no salen).
             val groups = LayerInfo.visibleGroups(items, page.layers.ifEmpty { listOf(LayerInfo.DEFAULT_PRINCIPAL) }) { page.itemLayers[it.id] }
-            for (group in groups) raster.drawItems(canvas, group.filter { it !is TextItem && it !is TapeItem }, m, overPdf = pdfIndex != null)
             val shown = groups.flatten()
 
             placed += Placed(page, RectF(region), ptsW.roundToInt().toFloat(), ptsH.roundToInt().toFloat())
@@ -266,6 +268,19 @@ class PdfExporter(private val context: Context) {
             out.canvas.save()
             out.canvas.scale(ptsW.roundToInt() / bw.toFloat(), ptsH.roundToInt() / bh.toFloat())
             out.canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
+            out.canvas.restore()
+            // Etapa 43b: fotos, resaltador y tinta de cada capa, en orden, sobre el fondo. Cada foto
+            // se lee al tamaño en que se ve a DPI (como cuando iba dentro de la imagen de la hoja).
+            // Solo lo que toca esta parte de la hoja (en la hoja continua, cada tramo lo suyo: si no,
+            // cada página del PDF llevaría todos los trazos de la hoja), recortado a la página.
+            val ptsPerUnit = ptsW.roundToInt() / region.width()
+            val imageSide = { img: ImageItem -> (maxOf(img.w, img.h) * ptsPerUnit * DPI / 72f).roundToInt().coerceAtLeast(16) }
+            out.canvas.save()
+            out.canvas.clipRect(0f, 0f, ptsW.roundToInt().toFloat(), ptsH.roundToInt().toFloat())
+            for (group in groups) {
+                val drawn = group.filter { it !is TextItem && it !is TapeItem && touches(it, region) }
+                raster.drawItems(out.canvas, drawn, toPts, overPdf = pdfIndex != null, imageSide = imageSide)
+            }
             out.canvas.restore()
             for (item in shown) if (item is TextItem) TextRender.draw(out.canvas, context, item, toPts, cached = false, forPdf = true)
             for (item in shown) if (item is TapeItem) {
@@ -348,6 +363,12 @@ class PdfExporter(private val context: Context) {
             }
         }
         return out
+    }
+
+    /** Etapa 43b: el elemento toca (con 2 unidades de margen) esa parte de la hoja. Sin caja: sí. */
+    private fun touches(item: PageItem, rect: RectF): Boolean {
+        val b = item.boundsRect() ?: return true
+        return b.right >= rect.left - 2 && b.left <= rect.right + 2 && b.bottom >= rect.top - 2 && b.top <= rect.bottom + 2
     }
 
     /** El elemento cae entero (con 2 unidades de margen) dentro de la página del PDF. */

@@ -16,8 +16,8 @@ android {
         applicationId = "com.gabi.gabnote"
         minSdk = 33
         targetSdk = 37
-        versionCode = 30
-        versionName = "0.43.0-etapa43a"
+        versionCode = 31
+        versionName = "0.43.1-etapa43b"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Etapa 16: direcciones del proyecto Neon, desde local.properties (fuera del repo).

@@ -15,6 +15,9 @@ import com.gabi.gabnote.tools.Textures
  * Dibuja los elementos de una hoja en un Canvas de software, fuera de la pantalla, en el mismo
  * orden de capas que el lienzo. Lo usan el PDF exportado (Etapa 15) y las miniaturas (Etapa 20a).
  *
+ * Etapa 43b: en el lienzo de un PDF (que no es de pantalla), androidx.ink dibuja cada trazo como
+ * un trazado (Canvas.drawPath): la tinta queda vectorial en el archivo.
+ *
  * Se llama fuera del hilo principal, siempre desde el mismo hilo para una misma instancia.
  * Las fuentes ([TextFonts]) tienen que estar cargadas antes desde el hilo principal.
  *
@@ -33,9 +36,16 @@ class PageRaster(private val context: Context, private val imageMaxSide: Int) {
      *
      * @return false si faltó alguna foto o sticker (todavía no bajó a este dispositivo).
      */
-    fun drawItems(canvas: Canvas, items: List<PageItem>, m: Matrix, overPdf: Boolean): Boolean {
+    fun drawItems(
+        canvas: Canvas,
+        items: List<PageItem>,
+        m: Matrix,
+        overPdf: Boolean,
+        /** Etapa 43b: lado mayor con que se lee cada foto (en el PDF, el tamaño en que se ve). */
+        imageSide: (ImageItem) -> Int = { imageMaxSide },
+    ): Boolean {
         var complete = true
-        for (item in items) if (item is ImageItem) complete = drawImage(canvas, item, m) && complete
+        for (item in items) if (item is ImageItem) complete = drawImage(canvas, item, m, imageSide(item)) && complete
         val highlight = items.filter { it is InkItem && it.pen.isHighlighter }
         if (highlight.isNotEmpty()) {
             if (overPdf) canvas.saveLayer(null, HighlighterBlend.paint)
@@ -60,8 +70,8 @@ class PageRaster(private val context: Context, private val imageMaxSide: Int) {
         canvas.restore()
     }
 
-    private fun drawImage(canvas: Canvas, item: ImageItem, m: Matrix): Boolean {
-        val bmp = MediaFiles.load(context, item.file, maxSide = imageMaxSide) ?: return false
+    private fun drawImage(canvas: Canvas, item: ImageItem, m: Matrix, maxSide: Int): Boolean {
+        val bmp = MediaFiles.load(context, item.file, maxSide = maxSide.coerceIn(1, imageMaxSide)) ?: return false
         canvas.save()
         canvas.concat(m)
         canvas.translate(item.cx, item.cy)

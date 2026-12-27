@@ -48,7 +48,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **40 Pasar de hoja al instante** — Precargar la hoja anterior y la siguiente para no ver la hoja en blanco mientras carga.
 - [x] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
 - [x] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
-- [ ] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
+- [x] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
 - [ ] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
 - [ ] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas y conservar el uid al mover, deshacer o rehacer (toca el backend).
 - [ ] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
@@ -379,6 +379,18 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 - Hoy cada hoja es una imagen de 200 DPI (canvas/PdfExporter.kt). Dibujar los trazos como líneas
   en la página del PDF; si androidx.ink no lo permite sobre el lienzo de PdfDocument, avisar y
   proponer alternativa antes de cambiar de enfoque.
+- Se puede: androidx.ink (1.1.0-alpha12) usa mallas solo en lienzos de pantalla; en cualquier
+  otro dibuja cada trazo con Canvas.drawPath, que en el lienzo del PDF queda como trazado
+  vectorial. La imagen de 200 DPI ya se dibujaba por ese mismo camino: la tinta se ve igual.
+- Hecho (canvas/PdfExporter.kt, canvas/PageRaster.kt):
+  - La imagen de 200 DPI queda solo para el fondo (página del PDF original y plantilla). Sigue
+    opaca: tapa el texto buscable de la 43a.
+  - Encima, capa por capa y en el mismo orden que antes: fotos, resaltador (con "multiplicar"
+    sobre un PDF) y tinta, directo en la página. Después textos y cintas, como antes.
+  - Cada foto se lee al tamaño en que se ve a 200 DPI (como cuando iba dentro de la imagen).
+  - En la hoja continua cada tramo lleva solo lo que lo toca, recortado a su página.
+  - El PNG y las miniaturas no cambian.
+  - Prueba en la tablet: PdfVectorInkTest (zoom ×16 sobre el borde de una línea: nítido).
 
 ### 44 — Sincronización más limpia
 - NoteRepository.persist crea cada elemento con un uid nuevo: mover, deshacer o rehacer deja una

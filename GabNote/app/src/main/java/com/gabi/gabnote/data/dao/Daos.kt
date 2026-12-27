@@ -567,6 +567,28 @@ interface SyncDao {
     @Query("SELECT * FROM tombstone WHERE uid = :uid")
     suspend fun tombstone(uid: String): TombstoneEntity?
 
+    // ---- Etapa 44: lápidas viejas que ya no hacen falta ---------------------------------------
+    // Se pueden quitar si son anteriores a [before], su borrado ya subió (no queda en el outbox) y
+    // nada de lo bajado que espera aplicarse (sync_inbox) las menciona. La nube guarda sus propias
+    // lápidas para siempre y rechaza lo que llegue para un uid borrado: no hay forma de que vuelva.
+
+    @Query("SELECT COUNT(*) FROM tombstone")
+    suspend fun tombstoneCount(): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM tombstone t WHERE t.deletedAt < :before " +
+            "AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.uid = t.uid) " +
+            "AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE instr(i.body, t.uid) > 0)"
+    )
+    suspend fun purgeableTombstones(before: Long): Int
+
+    @Query(
+        "DELETE FROM tombstone WHERE deletedAt < :before " +
+            "AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.uid = tombstone.uid) " +
+            "AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE instr(i.body, tombstone.uid) > 0)"
+    )
+    suspend fun purgeTombstones(before: Long): Int
+
     @Query("SELECT * FROM sync_outbox WHERE kind = :kind AND uid = :uid")
     suspend fun outboxFor(kind: SyncKind, uid: String): SyncOutboxEntity?
 

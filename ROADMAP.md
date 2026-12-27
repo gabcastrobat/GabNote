@@ -49,7 +49,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **41 Aviso si no se pudo guardar** — Si guardar un cambio falla (disco lleno, error de la base), avisar en el editor en vez de perderlo en silencio.
 - [x] **42 Borrador rápido en hojas llenas** — Índice por zonas para el borrador, el lazo y el toque sobre trazos con audio. Medir antes.
 - [x] **43a PDF buscable** — Capa de texto invisible con lo reconocido de la letra a mano, para buscar con Ctrl+F en el PDF exportado.
-- [ ] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
+- [x] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
 - [ ] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas y conservar el uid al mover, deshacer o rehacer (toca el backend).
 - [ ] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
 - [ ] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
@@ -397,6 +397,16 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
   lápida por elemento, y la tabla tombstone nunca se limpia.
 - Paso 1 (solo la app): purgar lápidas ya subidas con más de unos 60 días. Medir antes cuántas hay.
 - Paso 2 (toca el backend): conservar el uid cuando el id ya existía.
+- Paso 1 hecho (sync/TombstonePurge.kt, SyncDao):
+  - Después de una sincronización exitosa, como mucho una vez al día, se quitan las lápidas de más
+    de 60 días cuyo borrado ya subió (no queda en el outbox) y que nada de lo bajado pendiente
+    (sync_inbox) menciona. Sin sesión no se quita nada.
+  - Es seguro: la nube guarda sus lápidas para siempre y rechaza lo que llegue para un uid borrado,
+    y la restauración (RestoreReconciler) solo las necesita para borrados que no subieron.
+  - Medir: antes de quitar, el log (GabNoteSync) dice cuántas hay y cuántas se pueden quitar.
+  - Pruebas: TombstonePurgeTest (JVM) y TombstonePurgeDaoTest (en la tablet, base en memoria).
+- Paso 2, pendiente de decidir: en la nube los elementos son "on conflict (uid) do nothing" (no se
+  actualizan) y sus lápidas son para siempre. Conservar el uid necesita una migración del servidor.
 
 ### 45 — Palma por tamaño del toque
 - Hoy la palma se reconoce por el hover del lápiz y los 400 ms de PALM_GUARD_MS. Sumar el tamaño

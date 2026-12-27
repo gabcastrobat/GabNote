@@ -175,6 +175,7 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
             lastError.value = null
             _lastSync.value = System.currentTimeMillis()
             onPullSucceeded()
+            purgeTombstones()
             uploadPageText()
         } catch (e: RemoteException) {
             lastError.value = when (e) {
@@ -183,6 +184,20 @@ class SyncManager(private val context: Context, private val db: GabNoteDatabase)
                 is RemoteException.Server -> "La nube respondió con un error (${e.code}). Se reintentará solo."
             }
             throw e
+        }
+    }
+
+    /**
+     * Etapa 44: lápidas viejas ya subidas, después de subir y bajar bien. Es una limpieza: si
+     * falla, la sincronización sigue igual y se reintenta en otra pasada.
+     */
+    private suspend fun purgeTombstones() {
+        try {
+            TombstonePurge(db.syncDao(), prefs).runIfDue()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudieron limpiar las lápidas (se reintenta luego): ${e.message}")
         }
     }
 

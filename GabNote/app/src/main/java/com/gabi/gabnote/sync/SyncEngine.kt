@@ -39,6 +39,11 @@ class SyncPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getLong("lastCleanUp", 0)
         set(v) = prefs.edit().putLong("lastCleanUp", v).apply()
 
+    /** Etapa 44: última limpieza de lápidas viejas (ms). */
+    var lastTombstonePurge: Long
+        get() = prefs.getLong("lastTombstonePurge", 0)
+        set(v) = prefs.edit().putLong("lastTombstonePurge", v).apply()
+
     /**
      * Se restauró un backup (Etapa 21): antes de la próxima subida hay que dejar la nube igual que
      * el backup ([RestoreReconciler]). Se guarda con commit: se escribe justo al arrancar.

@@ -55,6 +55,7 @@ import com.gabi.gabnote.GabNoteApp
 import com.gabi.gabnote.backup.AutoBackup
 import com.gabi.gabnote.backup.Backup
 import com.gabi.gabnote.backup.BackupPrefs
+import com.gabi.gabnote.backup.SharedFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +91,16 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     /** Backup revisado y listo para restaurar: se pide confirmar. */
     var staged by mutableStateOf<Backup.Manifest?>(null); private set
     var stagedMigrated by mutableStateOf<Int?>(null); private set
+
+    /**
+     * Etapa 48: el backup elegido guarda sus archivos grandes aparte y no se encontraron. Mientras
+     * no sea null se pide la carpeta; [missingShared] dice cuántos faltan.
+     */
+    var waitingShared by mutableStateOf<Uri?>(null); private set
+    var missingShared by mutableStateOf(0); private set
+
+    /** Se abrió el selector de carpetas para buscarlos (el aviso se esconde mientras tanto). */
+    var pickingShared by mutableStateOf(false)
 
     val signedIn get() = gab.sync.session.value != null
 
@@ -184,20 +195,45 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         AutoBackup.schedule(getApplication())
     }
 
-    /** Paso 1 de restaurar: descomprimir y revisar el .zip. */
-    fun pickRestore(uri: Uri) {
+    /**
+     * Paso 1 de restaurar: descomprimir y revisar el .zip. Etapa 48: [sharedTree] es la carpeta
+     * donde buscar los archivos que el backup guarda aparte (si la eligió la persona).
+     */
+    fun pickRestore(uri: Uri, sharedTree: Uri? = null) {
         if (busy != null) return
         busy = "Revisando el backup…"
         viewModelScope.launch {
-            when (val r = withContext(Dispatchers.IO) { Backup.stageRestore(getApplication(), uri) }) {
+            when (val r = withContext(Dispatchers.IO) { Backup.stageRestore(getApplication(), uri, sharedTree) }) {
                 is Backup.Staged.Failed -> message = r.message
                 is Backup.Staged.Ok -> {
                     staged = r.manifest
                     stagedMigrated = r.migratedFrom
                 }
+                is Backup.Staged.NeedsFolder -> {
+                    waitingShared = uri
+                    missingShared = r.missing
+                }
             }
             busy = null
         }
+    }
+
+    /** Etapa 48: la persona eligió (o no) la carpeta de los archivos guardados aparte. */
+    fun sharedFolderPicked(tree: Uri?) {
+        val zip = waitingShared
+        waitingShared = null
+        pickingShared = false
+        if (zip == null) return
+        if (tree == null) {
+            message = "Sin la carpeta ${SharedFiles.FOLDER} no se puede restaurar ese backup: no se cambió nada."
+        } else {
+            pickRestore(zip, tree)
+        }
+    }
+
+    fun cancelSharedFolder() {
+        waitingShared = null
+        pickingShared = false
     }
 
     fun cancelRestore() {
@@ -264,6 +300,10 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.pickRestore(uri)
     }
+    // Etapa 48: la carpeta donde están los archivos que el backup guarda aparte.
+    val sharedFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        vm.sharedFolderPicked(tree)
+    }
 
     Box(
         Modifier
@@ -315,6 +355,11 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
                     "Una vez al día en la carpeta que elijas. Se guardan los últimos ${AutoBackup.KEEP}; los más viejos se borran solos.",
                     color = Muted, fontSize = 14.sp,
                 )
+                Text(
+                    "Los audios, PDF y fotos se guardan una sola vez en la subcarpeta ${SharedFiles.FOLDER}, " +
+                        "junto a los .zip. Si copias un backup a otro lado, llévala también.",
+                    color = Muted, fontSize = 13.sp,
+                )
                 val name = vm.folderName
                 Text(if (name == null) "Carpeta: apagado" else "Carpeta: $name", color = Ink, fontSize = 15.sp)
                 vm.autoError?.let { Text(it, color = Danger, fontSize = 13.sp) }
@@ -352,6 +397,26 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = viewModel()) {
             )
         }
         vm.staged?.let { m -> ConfirmRestore(m, vm) }
+        if (vm.waitingShared != null && !vm.pickingShared) {
+            AlertDialog(
+                onDismissRequest = { vm.cancelSharedFolder() },
+                title = { Text("Falta la carpeta de archivos") },
+                text = {
+                    Text(
+                        "Este backup automático guarda los audios, PDF y fotos aparte, en la carpeta " +
+                            "${SharedFiles.FOLDER} que está junto a los .zip (no se encontraron ${vm.missingShared}).\n\n" +
+                            "Elige la carpeta donde están los backups (o la misma ${SharedFiles.FOLDER}). No se cambia nada hasta que confirmes.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.pickingShared = true
+                        sharedFolder.launch(null)
+                    }) { Text("Elegir carpeta") }
+                },
+                dismissButton = { TextButton(onClick = { vm.cancelSharedFolder() }) { Text("Cancelar") } },
+            )
+        }
     }
 }
 

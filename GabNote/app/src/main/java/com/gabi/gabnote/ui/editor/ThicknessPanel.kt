@@ -66,6 +66,7 @@ import androidx.ink.strokes.StrokeInput
 import com.gabi.gabnote.tools.PenType
 import com.gabi.gabnote.tools.PenWidth
 import com.gabi.gabnote.tools.Pens
+import com.gabi.gabnote.tools.PressureCurve
 import com.gabi.gabnote.tools.Textures
 import com.gabi.gabnote.tools.ToolIcon
 import kotlinx.coroutines.delay
@@ -100,6 +101,8 @@ fun ThicknessPanel(
     slots: List<Float>,
     onChange: (Float) -> Unit,
     onSaveSlot: (Int) -> Unit,
+    curve: PressureCurve = PressureCurve.NORMAL,
+    onCurve: (PressureCurve) -> Unit = {},
 ) {
     val pxPerMm = rememberPxPerMm()
     Column(
@@ -119,7 +122,7 @@ fun ThicknessPanel(
             )
         }
         Spacer(Modifier.height(12.dp))
-        StrokePreview(pen, mm, color, pxPerMm)
+        StrokePreview(pen, mm, color, pxPerMm, curve)
         Spacer(Modifier.height(6.dp))
         ThicknessSlider(mm, Color(color), pxPerMm, onChange)
         Spacer(Modifier.height(8.dp))
@@ -127,6 +130,57 @@ fun ThicknessPanel(
         Spacer(Modifier.height(8.dp))
         Text(
             "Mantén presionado un acceso para guardar ahí el grosor actual",
+            fontSize = 12.sp,
+            color = PanelMuted,
+        )
+        Spacer(Modifier.height(14.dp))
+        PressureCurvePicker(curve, onCurve)
+    }
+}
+
+/**
+ * Etapa 47: curva de presión del lápiz, para todas las plumas. Suave: con poca fuerza ya sale
+ * grueso. Firme: hay que apretar más. La muestra de arriba se dibuja con la curva elegida.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PressureCurvePicker(curve: PressureCurve, onPick: (PressureCurve) -> Unit) {
+    Column {
+        Text("Presión del lápiz", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = PanelInk)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PressureCurve.entries.forEach { c ->
+                val selected = c == curve
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) PanelAccent else Ui.surface)
+                        .border(1.dp, if (selected) PanelAccent else PanelLine, RoundedCornerShape(12.dp))
+                        .combinedClickable(onClick = { onPick(c) })
+                        .semantics {
+                            contentDescription = "Presión ${c.label}"
+                            stateDescription = if (selected) "elegida" else ""
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        c.label,
+                        fontSize = 15.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) (if (Ui.isDark) Color(0xFF151A3D) else Color.White) else PanelInk,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when (curve) {
+                PressureCurve.SOFT -> "Con poca fuerza ya sale grueso"
+                PressureCurve.NORMAL -> "La presión del lápiz tal cual"
+                PressureCurve.FIRM -> "Hay que apretar más para engrosar"
+            },
             fontSize = 12.sp,
             color = PanelMuted,
         )
@@ -138,14 +192,14 @@ fun ThicknessPanel(
  * y el mismo renderizador que la hoja, así que se ve igual que lo que sale al escribir.
  */
 @Composable
-private fun StrokePreview(pen: PenType, mm: Float, color: Int, pxPerMm: Float) {
+private fun StrokePreview(pen: PenType, mm: Float, color: Int, pxPerMm: Float, curve: PressureCurve) {
     val renderer = remember { CanvasStrokeRenderer.create(Textures.store) }
     val identity = remember { Matrix() }
     val density = LocalDensity.current
     var widthPx by remember { mutableFloatStateOf(0f) }
     val heightPx = with(density) { 104.dp.toPx() }
-    val stroke = remember(pen, mm, color, widthPx) {
-        if (widthPx <= 0f) null else wavyStroke(pen, mm, color, pxPerMm, widthPx, heightPx, with(density) { 22.dp.toPx() })
+    val stroke = remember(pen, mm, color, widthPx, curve) {
+        if (widthPx <= 0f) null else wavyStroke(pen, mm, color, pxPerMm, widthPx, heightPx, with(density) { 22.dp.toPx() }, curve)
     }
     Canvas(
         Modifier
@@ -168,7 +222,7 @@ private fun StrokePreview(pen: PenType, mm: Float, color: Int, pxPerMm: Float) {
     }
 }
 
-/** Trazo de muestra en píxeles de pantalla, con presión pareja como un trazo tranquilo. */
+/** Trazo de muestra en píxeles de pantalla, con presión pareja como un trazo tranquilo (con la curva). */
 private fun wavyStroke(
     pen: PenType,
     mm: Float,
@@ -177,6 +231,7 @@ private fun wavyStroke(
     width: Float,
     height: Float,
     amplitude: Float,
+    curve: PressureCurve,
 ): Stroke {
     val brush = Pens.brush(pen, PenWidth.screenPx(mm, pxPerMm), color)
     val batch = MutableStrokeInputBatch()
@@ -191,7 +246,7 @@ private fun wavyStroke(
             y = height / 2 + amplitude * sin(t * 2 * PI * 1.75).toFloat(),
             elapsedTimeMillis = i * 6L,
             toolType = InputToolType.STYLUS,
-            pressure = 0.6f,
+            pressure = curve.apply(0.6f),
         )
         batch.add(input)
     }

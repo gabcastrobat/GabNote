@@ -53,7 +53,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas.
 - [ ] **44b Conservar el uid** — Al mover, deshacer o rehacer, el elemento conserva su uid (toca el backend: migración del servidor).
 - [x] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
-- [ ] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
+- [x] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
 - [ ] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
 - [ ] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
 - [ ] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
@@ -444,6 +444,15 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 ### 47 — Curva de presión
 - Ajuste suave, normal o firme. Hace falta pasar los puntos ya convertidos a androidx.ink, como
   hace la tinta con la regla.
+- Hecho (tools/PressureCurve.kt, NoteCanvasView, panel de grosor):
+  - Curva = presión^exponente: suave 0.6, normal 1, firme 1.7. Los extremos no cambian.
+  - Normal: androidx.ink sigue leyendo la presión del MotionEvent, igual que antes.
+  - Suave o firme: el trazo le pasa a androidx.ink los puntos ya convertidos, en coordenadas de
+    la hoja (como la regla), también la predicción. La regla y la autoforma usan la misma curva.
+  - Es un ajuste del dispositivo para todas las plumas (prefs "pressure_curve"). Se toma al apoyar
+    el lápiz: lo ya escrito no cambia. En modo dedo no se aplica.
+  - Se elige en el panel de grosor ("Presión del lápiz"); la muestra del trazo se dibuja con ella.
+  - Pruebas: PressureCurveTest (JVM) y PressureCurveInkTest (en la tablet).
 
 ### 48 — Backup más liviano
 - Hoy son 7 copias completas, con grabaciones de hasta 120 min cada una. Opción "sin audios" o

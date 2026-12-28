@@ -88,6 +88,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     )
         private set
 
+    /** Etapa 47: curva de presión del lápiz (suave, normal o firme), en este dispositivo. */
+    var pressureCurve by mutableStateOf(
+        com.gabi.gabnote.tools.PressureCurve.from(prefs.getString("pressure_curve", null))
+    )
+        private set
+
+    fun selectPressureCurve(curve: com.gabi.gabnote.tools.PressureCurve) {
+        pressureCurve = curve
+        prefs.edit().putString("pressure_curve", curve.id).apply()
+    }
+
     fun toggleFingerMode() {
         fingerMode = !fingerMode
         prefs.edit().putBoolean("finger_mode", fingerMode).apply()

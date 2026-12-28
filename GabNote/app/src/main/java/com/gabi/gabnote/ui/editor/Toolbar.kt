@@ -562,6 +562,8 @@ private fun ThicknessButton(vm: EditorViewModel, pen: Tool.Pen) {
                         slots = vm.thicknessSlots,
                         onChange = vm::selectMm,
                         onSaveSlot = { vm.saveThicknessSlot(it, pen.mm) },
+                        curve = vm.pressureCurve,
+                        onCurve = vm::selectPressureCurve,
                     )
                 }
             }

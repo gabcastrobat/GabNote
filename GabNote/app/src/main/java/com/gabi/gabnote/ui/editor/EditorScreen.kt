@@ -324,6 +324,7 @@ fun EditorScreen(
                 canvas.pdf = vm.pdf
                 canvas.pdfDownloading = vm.pdfDownloading
                 canvas.fingerMode = vm.fingerMode
+                canvas.pressureCurve = vm.pressureCurve
                 canvas.darkPaper = vm.darkPaper
                 canvas.darkUi = darkUi
                 canvas.setPdfPage(vm.currentPdfPage, vm.neighbourPdfPages)

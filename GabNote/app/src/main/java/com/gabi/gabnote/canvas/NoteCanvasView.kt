@@ -26,6 +26,7 @@ import com.gabi.gabnote.tools.EraserMode
 import com.gabi.gabnote.tools.LassoMode
 import com.gabi.gabnote.tools.PageTemplate
 import com.gabi.gabnote.tools.PenType
+import com.gabi.gabnote.tools.PressureCurve
 import com.gabi.gabnote.tools.PenWidth
 import com.gabi.gabnote.tools.Pens
 import com.gabi.gabnote.tools.ShapeKind
@@ -305,6 +306,13 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             field = value
             router.fingerDraws = value
         }
+
+    /**
+     * Etapa 47: curva de presión del lápiz. Con [PressureCurve.NORMAL] androidx.ink lee la presión
+     * del MotionEvent, como siempre; con otra, los puntos le llegan ya convertidos (como la regla).
+     * Se toma al apoyar el lápiz: cambiarla no altera el trazo en curso ni lo ya escrito.
+     */
+    var pressureCurve: PressureCurve = PressureCurve.NORMAL
 
     /** Deslizar con un dedo: true = hacia la izquierda (siguiente), false = derecha (anterior). */
     var onSwipe: ((toNext: Boolean) -> Unit)? = null
@@ -973,7 +981,15 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
                 when (stylusAction) {
                     StylusAction.INK -> {
                         cancelHold()
-                        strokeId?.let { inProgress.finishStroke(event, strokePointerId, it) }
+                        strokeId?.let {
+                            if (curvedInk) {
+                                recordInkPoint(event.getX(index), event.getY(index), event.getPressure(index),
+                                    event.eventTime, event.getAxisValue(MotionEvent.AXIS_TILT, index))
+                                inProgress.finishStroke(handInput, it)
+                            } else {
+                                inProgress.finishStroke(event, strokePointerId, it)
+                            }
+                        }
                         strokeId = null
                     }
                     StylusAction.AUTOSHAPE -> finishAutoShape(event.getX(index), event.getY(index))
@@ -1091,21 +1107,36 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
     private var pressureSum = 0f
     private var currentPen: Tool.Pen? = null
 
+    /** Curva del trazo en curso (la de [pressureCurve] al apoyar el lápiz). */
+    private var strokeCurve = PressureCurve.NORMAL
+
+    /** El trazo en curso le pasa a androidx.ink los puntos ya convertidos (curva ≠ normal). */
+    private var curvedInk = false
+    private val predictionInput = StrokeInput()
+
     private fun startInk(pen: Tool.Pen, event: MotionEvent, x: Float, y: Float) {
         predictor.record(event)
         val live = liveBrushFor(pen)
-        val id = inProgress.startStroke(event, strokePointerId, live, inputToPage)
-        penOfStroke[id] = pen.type
-        brushFor(pen).colorIntArgb.let { if (it != live.colorIntArgb) trueColorOfStroke[id] = it }
-        strokeId = id
-        currentPen = pen
         strokePoints.clear()
         handInputs = MutableStrokeInputBatch()
         handDownTime = event.eventTime
         lastHandTime = -1L
         pressureSum = 0f
         val idx = event.actionIndex
+        // Etapa 47: la curva solo se aplica al lápiz (en modo dedo la presión no significa nada).
+        strokeCurve = if (event.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER) PressureCurve.NORMAL else pressureCurve
+        curvedInk = strokeCurve != PressureCurve.NORMAL
         recordInkPoint(x, y, event.getPressure(idx), event.eventTime, event.getAxisValue(MotionEvent.AXIS_TILT, idx))
+        val id = if (curvedInk) {
+            // Los puntos van en coordenadas de la hoja; pageToInput los lleva a la pantalla (o la lupa).
+            inProgress.startStroke(handInput, live, Matrix(pageToInput))
+        } else {
+            inProgress.startStroke(event, strokePointerId, live, inputToPage)
+        }
+        penOfStroke[id] = pen.type
+        brushFor(pen).colorIntArgb.let { if (it != live.colorIntArgb) trueColorOfStroke[id] = it }
+        strokeId = id
+        currentPen = pen
         armHold(x, y)
     }
 
@@ -1113,25 +1144,66 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         val id = strokeId ?: return
         predictor.record(event)
         val predicted = predictor.predict()
+        val batch = if (curvedInk) MutableStrokeInputBatch() else null
         try {
-            inProgress.addToStroke(event, strokePointerId, id, predicted)
+            if (batch == null) inProgress.addToStroke(event, strokePointerId, id, predicted)
+            for (h in 0 until event.historySize) {
+                recordInkPoint(
+                    event.getHistoricalX(i, h), event.getHistoricalY(i, h), event.getHistoricalPressure(i, h),
+                    event.getHistoricalEventTime(h), event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h),
+                )
+                batch?.let { runCatching { it.add(handInput) } }
+            }
+            recordInkPoint(event.getX(i), event.getY(i), event.getPressure(i), event.eventTime, event.getAxisValue(MotionEvent.AXIS_TILT, i))
+            if (batch != null) {
+                runCatching { batch.add(handInput) }
+                inProgress.addToStroke(batch, id, predictionBatch(predicted))
+            }
         } finally {
             predicted?.recycle()
         }
-        for (h in 0 until event.historySize) {
-            recordInkPoint(
-                event.getHistoricalX(i, h), event.getHistoricalY(i, h), event.getHistoricalPressure(i, h),
-                event.getHistoricalEventTime(h), event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h),
-            )
-        }
         val x = event.getX(i)
         val y = event.getY(i)
-        recordInkPoint(x, y, event.getPressure(i), event.eventTime, event.getAxisValue(MotionEvent.AXIS_TILT, i))
         // Si el lápiz se movió más de HOLD_SLOP_PX, vuelve a contar la espera desde cero.
         if (hypot(x - holdX, y - holdY) > HOLD_SLOP_PX) armHold(x, y)
     }
 
-    private fun recordInkPoint(x: Float, y: Float, pressure: Float, time: Long, tilt: Float) {
+    /**
+     * Etapa 47: la predicción (unos ms por delante, para que el trazo no se atrase) también con
+     * la curva. Si algo no cuadra, se sigue sin predicción.
+     */
+    private fun predictionBatch(predicted: MotionEvent?): MutableStrokeInputBatch {
+        val out = MutableStrokeInputBatch()
+        val e = predicted ?: return out
+        val i = e.findPointerIndex(strokePointerId).takeIf { it >= 0 } ?: return out
+        runCatching {
+            var last = lastHandTime.coerceAtLeast(0L)
+            for (h in 0..e.historySize) {
+                val now = h == e.historySize
+                val x = if (now) e.getX(i) else e.getHistoricalX(i, h)
+                val y = if (now) e.getY(i) else e.getHistoricalY(i, h)
+                val pr = if (now) e.getPressure(i) else e.getHistoricalPressure(i, h)
+                val t = if (now) e.eventTime else e.getHistoricalEventTime(h)
+                val tilt = if (now) e.getAxisValue(MotionEvent.AXIS_TILT, i) else e.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h)
+                val p = toPage(x, y)
+                last = (t - handDownTime).coerceAtLeast(last)
+                predictionInput.update(
+                    x = p[0],
+                    y = p[1],
+                    elapsedTimeMillis = last,
+                    toolType = InputToolType.STYLUS,
+                    pressure = strokeCurve.apply(pr).coerceIn(0f, 1f),
+                    tiltRadians = tilt.coerceIn(0f, (PI / 2).toFloat()),
+                )
+                out.add(predictionInput)
+            }
+        }.onFailure { out.clear() }
+        return out
+    }
+
+    private fun recordInkPoint(x: Float, y: Float, rawPressure: Float, time: Long, tilt: Float) {
+        // Etapa 47: lo que se ve, lo que se guarda y la autoforma usan la presión con la curva.
+        val pressure = strokeCurve.apply(rawPressure)
         val p = toPage(x, y)
         strokePoints += p[0]
         strokePoints += p[1]
@@ -1388,7 +1460,7 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
             y = projected[1],
             elapsedTimeMillis = (time - rulerDownTime).coerceAtLeast(0L),
             toolType = InputToolType.STYLUS,
-            pressure = pressure.coerceIn(0f, 1f),
+            pressure = pressureCurve.apply(pressure).coerceIn(0f, 1f),
             tiltRadians = tilt.coerceIn(0f, (PI / 2).toFloat()),
         )
     }

@@ -52,7 +52,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **43b PDF con tinta vectorial** — Los trazos salen como líneas y no como imagen: archivos más livianos y nítidos con zoom.
 - [x] **44 Sincronización más limpia** — Purgar lápidas viejas ya subidas.
 - [ ] **44b Conservar el uid** — Al mover, deshacer o rehacer, el elemento conserva su uid (toca el backend: migración del servidor).
-- [ ] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
+- [x] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
 - [ ] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
 - [ ] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
 - [ ] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
@@ -431,6 +431,15 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 
 ### 46 — Más zoom
 - MAX_ZOOM = 4 en NoteCanvasView. Subir a 6–8x; revisar la zona nítida del PDF con más zoom.
+- Hecho: MAX_ZOOM = 8 (NoteCanvasView).
+  - Zona nítida del PDF revisada: PdfBackground dibuja solo lo que se ve, así que su bitmap mide
+    como mucho la pantalla (1920×1200, unos 9 MB) con cualquier zoom. No hizo falta cambiarla.
+  - Mientras dura el pellizco se ve la página base estirada (borrosa a 8x); al soltar llega la
+    zona nítida, como antes.
+  - Las fotos y stickers se leen con 1600 px como mucho (MediaFiles.load): a 8x una foto grande
+    puede verse pixelada. No se tocó en esta etapa.
+  - Prueba: PdfDetailZoomTest (en la tablet): a 8x la zona no pasa de la pantalla y una línea fina
+    del PDF tiene bordes limpios.
 
 ### 47 — Curva de presión
 - Ajuste suave, normal o firme. Hace falta pasar los puntos ya convertidos a androidx.ink, como

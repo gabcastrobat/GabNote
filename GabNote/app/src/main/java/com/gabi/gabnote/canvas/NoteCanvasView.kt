@@ -2142,18 +2142,24 @@ class NoteCanvasView(context: Context) : FrameLayout(context), InputTarget {
         canvas.drawText(label, r.centerX(), r.centerY() - (badgeText.ascent() + badgeText.descent()) / 2, badgeText)
     }
 
-    private companion object {
+    companion object {
         /** Gris de fuera de la hoja (al alejar) con la hoja clara. */
-        const val LIGHT_DESK = 0xFFE4E6EC.toInt()
+        private const val LIGHT_DESK = 0xFFE4E6EC.toInt()
 
         /** Fuera de la hoja con la interfaz oscura y la hoja blanca. */
-        const val DARK_UI_DESK = 0xFF2A2C33.toInt()
+        private const val DARK_UI_DESK = 0xFF2A2C33.toInt()
 
+        /** Zoom mínimo y máximo, relativos al de ajuste (1 = la hoja a lo ancho de la pantalla). */
         const val MIN_ZOOM = 0.5f
-        const val MAX_ZOOM = 4f
+
+        /**
+         * Etapa 46: antes 4x. Con 8x la zona nítida del PDF no pesa más: se dibuja solo lo que se
+         * ve, como mucho del tamaño de la pantalla (PdfBackground.detail).
+         */
+        const val MAX_ZOOM = 8f
 
         /** Autoforma: tiempo con el lápiz quieto y cuánto se puede mover sin reiniciar la espera. */
-        const val HOLD_MS = 600L
-        const val HOLD_SLOP_PX = 8f
+        private const val HOLD_MS = 600L
+        private const val HOLD_SLOP_PX = 8f
     }
 }

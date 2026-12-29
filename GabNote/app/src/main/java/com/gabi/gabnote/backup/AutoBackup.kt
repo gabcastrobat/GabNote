@@ -21,6 +21,9 @@ import java.util.concurrent.TimeUnit
  * Backup automático (Etapa 21): una vez al día, con WorkManager, en la carpeta que se eligió con
  * el selector de Android. Se guardan los últimos [KEEP]; los más viejos se borran (solo los
  * automáticos: un backup hecho a mano en esa carpeta nunca se toca).
+ *
+ * Etapa 48: los archivos grandes van una sola vez a la subcarpeta [SharedFiles.FOLDER]; cada
+ * .zip trae la base y lo chico. Al borrar los viejos se quitan los archivos que ya no usa ninguno.
  */
 object AutoBackup {
 
@@ -64,11 +67,14 @@ object AutoBackup {
         val tree = Uri.parse(prefs.autoFolder ?: error("No hay carpeta"))
         val resolver = context.contentResolver
         val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        // Etapa 48: la subcarpeta de los archivos grandes (se crea la primera vez).
+        val shared = SafSharedFolder.find(resolver, tree, create = true)
+            ?: error("No se pudo crear la carpeta ${SharedFiles.FOLDER}")
         // Primero con nombre temporal: si se corta, no queda un .zip a medias con nombre de backup.
         val temp = DocumentsContract.createDocument(resolver, folder, MIME, ".$PREFIX-escribiendo.zip")
             ?: error("No se pudo crear el archivo en la carpeta")
         try {
-            var made = resolver.openOutputStream(temp, "wt")!!.use { Backup.export(context, it) }
+            var made = resolver.openOutputStream(temp, "wt")!!.use { Backup.export(context, it, shared) }
             val finalName = fileName(PREFIX, made.manifest.createdAt)
             // Si ya hay uno con ese nombre (dos en el mismo minuto), el proveedor le agrega un número.
             val renamed = runCatching { DocumentsContract.renameDocument(resolver, temp, finalName) }.getOrNull()
@@ -77,9 +83,10 @@ object AutoBackup {
                 runCatching { DocumentsContract.deleteDocument(resolver, temp) }
                 val direct = DocumentsContract.createDocument(resolver, folder, MIME, finalName)
                     ?: error("No se pudo crear el archivo en la carpeta")
-                made = resolver.openOutputStream(direct, "wt")!!.use { Backup.export(context, it) }
+                made = resolver.openOutputStream(direct, "wt")!!.use { Backup.export(context, it, shared) }
             }
-            prune(context, folder, tree)
+            val kept = prune(context, folder, tree)
+            cleanShared(context, tree, kept, shared)
             prefs.recordSuccess(made, auto = true)
             return made
         } catch (e: Exception) {
@@ -88,8 +95,8 @@ object AutoBackup {
         }
     }
 
-    /** Deja solo los [KEEP] backups automáticos más nuevos de la carpeta. */
-    private fun prune(context: Context, folder: Uri, tree: Uri) {
+    /** Deja solo los [KEEP] backups automáticos más nuevos de la carpeta. Devuelve los ids que quedan. */
+    private fun prune(context: Context, folder: Uri, tree: Uri): List<String> {
         val resolver = context.contentResolver
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(folder))
         val found = mutableListOf<Pair<String, String>>() // nombre, id
@@ -104,10 +111,39 @@ object AutoBackup {
                 if (name.startsWith(PREFIX) && name.endsWith(".zip")) found += name to id
             }
         }
-        found.sortedByDescending { it.first }.drop(KEEP).forEach { (name, id) ->
+        val sorted = found.sortedByDescending { it.first }
+        val kept = sorted.take(KEEP).map { it.second }.toMutableList()
+        sorted.drop(KEEP).forEach { (name, id) ->
             runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)) }
-                .onFailure { Log.w(Backup.TAG, "No se pudo borrar el backup viejo $name", it) }
+                .onFailure {
+                    Log.w(Backup.TAG, "No se pudo borrar el backup viejo $name", it)
+                    // Sigue ahí: sus archivos todavía se usan.
+                    kept += id
+                }
         }
+        return kept
+    }
+
+    /**
+     * Etapa 48: quita de la subcarpeta lo que ya no usa ningún backup automático que quede. Si no
+     * se puede leer alguno de esos backups, no se quita nada (mejor que sobre a que falte).
+     */
+    private fun cleanShared(context: Context, tree: Uri, kept: List<String>, shared: SafSharedFolder) {
+        val resolver = context.contentResolver
+        val referenced = HashSet<String>()
+        for (id in kept) {
+            val manifest = runCatching {
+                resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id))?.use { Backup.readManifest(it) }
+            }.getOrNull()
+            if (manifest == null) {
+                Log.w(Backup.TAG, "No se pudo leer un backup de la carpeta: no se limpia ${SharedFiles.FOLDER}")
+                return
+            }
+            manifest.external.forEach { referenced += SharedFiles.nameFor(it.entry) }
+        }
+        val extra = SharedFiles.toDelete(shared.files.keys.toList(), referenced)
+        extra.forEach { shared.delete(it) }
+        if (extra.isNotEmpty()) Log.i(Backup.TAG, "Archivos compartidos que ya no usa ningún backup: ${extra.size}")
     }
 }
 

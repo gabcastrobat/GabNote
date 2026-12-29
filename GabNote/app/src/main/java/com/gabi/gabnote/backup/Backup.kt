@@ -34,6 +34,11 @@ import java.util.zip.ZipOutputStream
  * - `page-thumbs/`: las miniaturas de hojas (se pueden rehacer, pero así el panel abre al instante).
  * - `covers/`: las portadas propias de los cuadernos (<uid>.webp).
  *
+ * Etapa 48: los backups automáticos no repiten los archivos grandes (`media/`, `tags/`, `pdf/`,
+ * `templates/`, `recordings/`): quedan una sola vez en la subcarpeta [SharedFiles.FOLDER], junto
+ * a los .zip, y el manifest los anota en [Manifest.external] (formato 2). El backup a mano sigue
+ * completo (formato 1). Al restaurar uno de formato 2 se buscan en esa subcarpeta.
+ *
  * Restaurar se hace en dos pasos para no tocar la base abierta:
  * 1. [stageRestore] descomprime el .zip en filesDir/restore-staging, abre esa copia con Room (corre
  *    las migraciones si es de una versión vieja) y revisa que esté sana. Nada cambia todavía.
@@ -43,7 +48,15 @@ import java.util.zip.ZipOutputStream
 object Backup {
 
     const val TAG = "GabNoteBackup"
-    const val FORMAT = 1
+
+    /** El formato más nuevo que esta versión sabe restaurar. */
+    const val FORMAT = 2
+
+    /** Backup completo: todo adentro del .zip. */
+    const val FORMAT_COMPLETE = 1
+
+    /** Etapa 48: los archivos grandes quedan aparte, en [SharedFiles.FOLDER]. */
+    const val FORMAT_SHARED = 2
     private const val DB_NAME = "gabnote.db"
     private const val MANIFEST = "manifest.json"
     private const val DB_ENTRY = "db/$DB_NAME"
@@ -56,7 +69,7 @@ object Backup {
     @Serializable
     data class Manifest(
         val app: String = "GabNote",
-        val format: Int = FORMAT,
+        val format: Int = FORMAT_COMPLETE,
         val schemaVersion: Int,
         val createdAt: Long,
         val appVersion: String = "",
@@ -66,7 +79,13 @@ object Backup {
         val files: Int = 0,
         /** Archivos que usa la base pero no estaban en el dispositivo (solo en la nube). */
         val missingFiles: Int = 0,
+        /** Etapa 48: archivos que no van en el .zip sino en [SharedFiles.FOLDER]. */
+        val external: List<External> = emptyList(),
     )
+
+    /** Un archivo guardado aparte: su entrada ("recordings/abc.m4a") y su tamaño, para revisarlo. */
+    @Serializable
+    data class External(val entry: String, val size: Long)
 
     /** Resultado de hacer un backup. */
     class Made(val manifest: Manifest, val bytes: Long)
@@ -76,8 +95,11 @@ object Backup {
     /**
      * Escribe el backup completo en [out] (no lo cierra). Llamar fuera del hilo principal.
      * Si hay sesión, antes intenta bajar las fotos y PDF que solo están en la nube.
+     *
+     * Etapa 48: con [shared], los archivos grandes van ahí (una sola vez) y no al .zip. Se copian
+     * antes de escribir el .zip, así ningún backup anota un archivo que no llegó.
      */
-    suspend fun export(context: Context, out: OutputStream): Made {
+    suspend fun export(context: Context, out: OutputStream, shared: SharedSink? = null): Made {
         val app = context.applicationContext as GabNoteApp
         val snapshot = File(app.cacheDir, "backup-snapshot.db")
         snapshot.delete()
@@ -103,6 +125,19 @@ object Backup {
             val covers = File(app.filesDir, "covers").listFiles()?.filter { it.isFile && it.name.endsWith(".webp") }.orEmpty()
             val summaries = File(app.filesDir, "summaries").listFiles()?.filter { it.isFile && it.name.endsWith(".txt") }.orEmpty()
 
+            val external = ArrayList<External>()
+            if (shared != null) {
+                for ((kind, name) in present) {
+                    val file = fileFor(app, kind, name)
+                    // Uno que se borró justo ahora (limpieza) no entra, igual que en el .zip.
+                    if (!file.exists()) continue
+                    val entry = folderOf(kind) + "/" + name
+                    val size = file.length()
+                    shared.put(entry, file)
+                    external += External(entry, size)
+                }
+            }
+
             val manifest = Manifest(
                 schemaVersion = info.version,
                 createdAt = System.currentTimeMillis(),
@@ -114,6 +149,8 @@ object Backup {
                 elements = info.elements,
                 files = present.size,
                 missingFiles = info.files.size - present.size,
+                format = if (shared != null) FORMAT_SHARED else FORMAT_COMPLETE,
+                external = external,
             )
 
             val counting = CountingStream(out)
@@ -127,7 +164,9 @@ object Backup {
             zip.closeEntry()
             // Fotos, PDF y miniaturas ya vienen comprimidos: se guardan sin volver a comprimir (más rápido).
             zip.setLevel(Deflater.NO_COMPRESSION)
-            for ((kind, name) in present) addFile(zip, folderOf(kind) + "/" + name, fileFor(app, kind, name))
+            if (shared == null) {
+                for ((kind, name) in present) addFile(zip, folderOf(kind) + "/" + name, fileFor(app, kind, name))
+            }
             for (f in thumbs) addFile(zip, "page-thumbs/" + f.name, f)
             for (f in covers) addFile(zip, "covers/" + f.name, f)
             for (f in summaries) addFile(zip, "summaries/" + f.name, f)
@@ -148,6 +187,23 @@ object Backup {
             zip.closeEntry()
         }
     }
+
+    /**
+     * Lee el manifest de un backup sin descomprimir el resto (va primero en el .zip). null si no
+     * es un backup de GabNote o está dañado.
+     */
+    fun readManifest(input: InputStream): Manifest? = runCatching {
+        ZipInputStream(input.buffered()).use { zip ->
+            repeat(4) {
+                val entry = zip.nextEntry ?: return@use null
+                if (entry.name == MANIFEST) {
+                    return@use json.decodeFromString(Manifest.serializer(), zip.readBytes().decodeToString())
+                }
+                zip.closeEntry()
+            }
+            null
+        }
+    }.getOrNull()
 
     private class SnapshotInfo(
         val version: Int,
@@ -195,6 +251,12 @@ object Backup {
     sealed interface Staged {
         class Ok(val manifest: Manifest, val migratedFrom: Int?) : Staged
         class Failed(val message: String) : Staged
+
+        /**
+         * Etapa 48: el backup guarda sus archivos grandes aparte y no se encontraron [missing] de
+         * [total]. Hay que elegir la carpeta del backup (o la de GabNote-archivos) y volver a intentar.
+         */
+        class NeedsFolder(val missing: Int, val total: Int) : Staged
     }
 
     private fun stagingDir(context: Context) = File(context.filesDir, "restore-staging")
@@ -203,8 +265,11 @@ object Backup {
     /**
      * Descomprime y revisa el backup de [uri] sin tocar nada de lo actual. Llamar fuera del hilo
      * principal. Si algo falla, borra lo descomprimido y devuelve un mensaje claro.
+     *
+     * Etapa 48: si el backup guarda archivos aparte, los busca en [sharedTree] (la carpeta que
+     * eligió la persona) y en la del backup automático.
      */
-    fun stageRestore(context: Context, uri: Uri): Staged {
+    fun stageRestore(context: Context, uri: Uri, sharedTree: Uri? = null): Staged {
         val dir = stagingDir(context)
         dir.deleteRecursively()
         dir.mkdirs()
@@ -244,11 +309,58 @@ object Backup {
                 Log.e(TAG, "El backup no pasó la revisión", error)
                 return fail(dir, "La base de datos del backup está dañada o no se pudo actualizar.")
             }
+            if (manifest.external.isNotEmpty()) {
+                val wanted = manifest.external.filter { validEntry(it.entry) }
+                val bytes = wanted.sumOf { it.size.coerceAtLeast(0L) }
+                if (StatFs(context.filesDir.path).availableBytes < bytes + 50L * 1024 * 1024) {
+                    return fail(dir, "No hay espacio libre suficiente en la tablet para restaurar este backup.")
+                }
+                val missing = copyShared(context, wanted, dir, sharedTree)
+                if (missing > 0) {
+                    dir.deleteRecursively()
+                    return Staged.NeedsFolder(missing, wanted.size)
+                }
+            }
             return Staged.Ok(manifest, migratedFrom = version.takeIf { it < current })
         } catch (e: Exception) {
             Log.e(TAG, "No se pudo preparar el backup", e)
             return fail(dir, "No se pudo abrir el backup (¿está dañado o hay poco espacio?).")
         }
+    }
+
+    /** Una entrada "carpeta/nombre" conocida y sin trucos (nada puede escribir fuera del staging). */
+    private fun validEntry(entry: String): Boolean {
+        val slash = entry.indexOf('/')
+        if (slash <= 0) return false
+        return entry.substring(0, slash) in FOLDERS && safeName(entry.substring(slash + 1))
+    }
+
+    /**
+     * Copia a [dir] los archivos guardados aparte. Los busca primero en [sharedTree] y después en
+     * la carpeta del backup automático. Devuelve cuántos no encontró (o no tenían el tamaño anotado).
+     */
+    private fun copyShared(context: Context, wanted: List<External>, dir: File, sharedTree: Uri?): Int {
+        val remaining = wanted.toMutableList()
+        val trees = listOfNotNull(sharedTree, BackupPrefs(context).autoFolder?.let { Uri.parse(it) }).distinct()
+        for (tree in trees) {
+            if (remaining.isEmpty()) break
+            val folder = runCatching { SafSharedFolder.find(context.contentResolver, tree, create = false) }
+                .onFailure { Log.w(TAG, "No se pudo abrir la carpeta de archivos del backup", it) }
+                .getOrNull() ?: continue
+            val it = remaining.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                val name = SharedFiles.nameFor(e.entry)
+                if (folder.files[name]?.size != e.size) continue
+                val target = File(dir, e.entry).apply { parentFile?.mkdirs() }
+                val copied = runCatching {
+                    folder.open(name)?.use { input -> target.outputStream().use { input.copyTo(it, BLOCK) } } ?: -1L
+                }.getOrDefault(-1L)
+                if (copied == e.size) it.remove() else target.delete()
+            }
+        }
+        if (remaining.isNotEmpty()) Log.w(TAG, "Faltan ${remaining.size} archivos guardados aparte")
+        return remaining.size
     }
 
     private fun fail(dir: File, message: String): Staged.Failed {

@@ -54,7 +54,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [ ] **44b Conservar el uid** — Al mover, deshacer o rehacer, el elemento conserva su uid (toca el backend: migración del servidor).
 - [x] **45 Palma por tamaño del toque** — Ignorar contactos enormes (la palma) aunque el lápiz no esté cerca.
 - [x] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
-- [ ] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
+- [x] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
 - [ ] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
 - [ ] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
 - [ ] **50 Texto para SyntaxStudy** — Subir a la nube el texto ya leído de cada hoja para estudiar los cuadernos en SyntaxStudy (flashcards, Feynman, quiz).
@@ -457,6 +457,20 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
 ### 48 — Backup más liviano
 - Hoy son 7 copias completas, con grabaciones de hasta 120 min cada una. Opción "sin audios" o
   copiar los archivos grandes una sola vez.
+- Hecho, con "archivos grandes una sola vez" (backup/SharedFiles.kt, Backup, AutoBackup, Ajustes):
+  - Los backups automáticos dejan audios, PDF, fotos, plantillas y miniaturas de etiquetas en la
+    subcarpeta GabNote-archivos, junto a los .zip. Cada .zip trae la base y lo chico, y anota en
+    su manifest qué usa (formato 2, con el tamaño de cada archivo).
+  - Es seguro compartirlos: sus nombres son un UUID o el SHA-256 del contenido. Igual se compara
+    el tamaño, por si una copia se cortó (se vuelve a copiar).
+  - Los archivos grandes se copian antes del .zip: ningún backup anota algo que no llegó.
+  - Al borrar los backups viejos se quitan los archivos que ya no usa ninguno de los que quedan.
+    Si alguno no se puede leer, no se quita nada.
+  - El backup a mano y la copia de antes de restaurar siguen completos (formato 1).
+  - Restaurar un backup de formato 2 busca los archivos en la carpeta del backup automático. Si
+    no están, pide elegir la carpeta. Los backups viejos se restauran igual que antes.
+  - Una versión vieja de la app no restaura uno de formato 2: avisa que es de una versión nueva.
+  - Pruebas: SharedFilesTest (JVM).
 
 ### 49 — Arranque más rápido
 - Baseline Profile para el arranque y la primera apertura del editor. R8 en el release con reglas

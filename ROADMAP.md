@@ -57,7 +57,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
 - [x] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
 - [x] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
-- [ ] **50 Texto para SyntaxStudy** — Subir a la nube el texto ya leído de cada hoja para estudiar los cuadernos en SyntaxStudy (flashcards, Feynman, quiz).
+- [x] **50 Texto para SyntaxStudy** — Subir a la nube el texto ya leído de cada hoja para estudiar los cuadernos en SyntaxStudy (flashcards, Feynman, quiz).
 
 ## Detalle de cada etapa
 

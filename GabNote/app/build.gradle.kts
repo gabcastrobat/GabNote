@@ -16,8 +16,8 @@ android {
         applicationId = "com.gabi.gabnote"
         minSdk = 33
         targetSdk = 37
-        versionCode = 36
-        versionName = "0.48.0-etapa48"
+        versionCode = 37
+        versionName = "0.49.0-etapa49"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Etapa 16: direcciones del proyecto Neon, desde local.properties (fuera del repo).
@@ -33,7 +33,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Etapa 49: R8 achica y optimiza el release (sin ofuscar: ver proguard-rules.pro).
+            // Junto con el perfil de src/main/baseline-prof.txt, el arranque no espera al JIT.
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -1,0 +1,18 @@
+# Etapa 49: perfil de arranque escrito a mano.
+#
+# ART compila de antemano lo que dice este archivo (el resto lo interpreta y lo compila con el
+# uso). Las librerías (Compose, Room, coroutines…) traen el suyo y AGP los junta con este.
+#
+# En lugar de generar uno en la tablet (el generador desinstala la app al terminar), se precompila
+# todo el código de GabNote y de androidx.ink: es poco, y así el arranque, la biblioteca y la primera
+# apertura del editor no esperan al JIT.
+#
+# H = se usa mucho, S = al arrancar, P = después de arrancar. ** = cualquier cosa.
+
+# Todo GabNote: clases y métodos.
+HSPLcom/gabi/gabnote/**->**(**)**
+Lcom/gabi/gabnote/**;
+
+# androidx.ink: el trazo en vivo, los pinceles y el dibujo de la hoja.
+HSPLandroidx/ink/**->**(**)**
+Landroidx/ink/**;

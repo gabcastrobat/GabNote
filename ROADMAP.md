@@ -56,7 +56,7 @@ En el orden recomendado: primero lo que pierde trabajo o se siente lento, despu�
 - [x] **46 Más zoom** — Subir el zoom máximo de 4x a 6–8x.
 - [x] **47 Curva de presión** — Ajuste suave, normal o firme para la presión del lápiz.
 - [x] **48 Backup más liviano** — Opción de backup sin audios, o copiar los archivos grandes una sola vez.
-- [ ] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
+- [x] **49 Arranque más rápido** — Baseline Profile y R8 en el release.
 - [ ] **50 Texto para SyntaxStudy** — Subir a la nube el texto ya leído de cada hoja para estudiar los cuadernos en SyntaxStudy (flashcards, Feynman, quiz).
 
 ## Detalle de cada etapa
@@ -500,3 +500,13 @@ en piezas (tinta, selección, vista) la próxima vez que se toquen esas zonas.
   luego y el indicador de sincronización no muestra error.
 - Solo con sesión: en modo local no sale nada de la tablet.
 - Antes de instalar: aplicar la migración (`npm run migrate`) y `neon data-api refresh-schema`.
+- Hecho (ya estaba en main desde que se escribió como "etapa 39"; al arrancarla se revisó contra
+  las etapas 39–49):
+  - Las 13 migraciones aplican en orden en un Postgres 16 limpio, y test/013_page_text.test.sql da
+    lo esperado: hoja que no existe se ignora, repetir no escribe, lo viejo pierde, otro usuario
+    no ve ni escribe nada, el texto de una hoja borrada se limpia, anónimo sin permiso.
+  - Con R8 (etapa 49): los serializadores de PageTextDto y de la respuesta se conservan igual que
+    los del resto de la sincronización.
+  - Las demás etapas no tocan page_text en la nube. La purga de lápidas (44) es local, y la nube
+    borra la hoja de verdad, así que el texto de una hoja borrada se limpia igual.
+  - Pruebas: PageTextUploadTest (JVM) y backend/test/013_page_text.test.sql.
